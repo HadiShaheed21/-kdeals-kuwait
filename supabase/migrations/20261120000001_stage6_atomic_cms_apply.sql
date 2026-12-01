@@ -164,7 +164,7 @@ begin
       from jsonb_to_record(payload->'settings') as x(display_name text, contact_phone text, contact_email text, whatsapp_number text, delivery_info text, delivery_message_en text, delivery_message_ar text, announcement_en text, announcement_ar text, announcement_visible boolean, free_delivery_threshold numeric);
     end if;
     insert into public.legacy_id_map (entity_type, legacy_id, entity_id, source_fingerprint)
-    select x.entity_type, x.legacy_id, x.entity_id, source_fingerprint
+    select x.entity_type, x.legacy_id, x.entity_id, batch_fingerprint
     from jsonb_to_recordset(payload->'mappings') as x(entity_type text, legacy_id text, entity_id uuid);
     select count(*) into imported_count from public.legacy_id_map where source_fingerprint = batch_fingerprint;
     update public.import_batches set status = 'reconciling', records_imported = imported_count where id = p_batch_id;

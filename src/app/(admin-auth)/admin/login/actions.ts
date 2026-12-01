@@ -6,14 +6,20 @@ import { cookies } from 'next/headers';
 
 import { getAdminAuthorization } from '@/lib/supabase/admin-auth';
 import { getRecoveryAuthorization } from '@/lib/supabase/recovery-auth';
+
 import {
   RECOVERY_COOKIE,
   recoveryCookieOptions,
 } from '@/lib/supabase/recovery';
+
 import {
   createClient,
   SupabaseConfigurationError,
 } from '@/lib/supabase/server';
+
+// --------------------------------------------------
+// Types
+// --------------------------------------------------
 
 export interface LoginState {
   error?: string;
@@ -28,10 +34,16 @@ export interface ResetPasswordState {
   error?: string;
 }
 
+// --------------------------------------------------
+// Helpers
+// --------------------------------------------------
+
 function safeAdminDestination(
   value: FormDataEntryValue | null
 ): string {
-  if (typeof value !== 'string') return '/admin';
+  if (typeof value !== 'string') {
+    return '/admin';
+  }
 
   if (
     value.startsWith('/admin') &&
@@ -53,12 +65,18 @@ function isValidEmail(value: unknown): value is string {
   );
 }
 
+// --------------------------------------------------
+// Supabase callback URL
+// --------------------------------------------------
+
 function callbackRedirectUrl(
   destination: '/admin' | '/admin/reset-password'
 ): string | null {
   const appUrl = process.env.NEXT_PUBLIC_SITE_URL;
 
-  if (!appUrl) return null;
+  if (!appUrl) {
+    return null;
+  }
 
   try {
     const base = new URL(appUrl);
@@ -69,14 +87,17 @@ function callbackRedirectUrl(
 
     if (
       base.protocol !== 'https:' &&
-      !(process.env.NODE_ENV !== 'production' &&
+      !(
+        process.env.NODE_ENV !== 'production' &&
         isLocal &&
-        base.protocol === 'http:')
+        base.protocol === 'http:'
+      )
     ) {
       return null;
     }
 
     const url = new URL('/auth/callback', base);
+
     url.searchParams.set('next', destination);
 
     return url.toString();
@@ -93,8 +114,10 @@ function adminMagicLinkRedirectUrl(): string | null {
   return callbackRedirectUrl('/admin');
 }
 
-// Legacy password login retained for compatibility.
-// The public admin entry point uses passwordless authentication.
+// --------------------------------------------------
+// Legacy password login
+// --------------------------------------------------
+
 export async function signInAdmin(
   _previousState: LoginState,
   formData: FormData
@@ -102,7 +125,11 @@ export async function signInAdmin(
   const email = formData.get('email');
   const password = formData.get('password');
 
-  if (!isValidEmail(email) || typeof password !== 'string' || !password) {
+  if (
+    !isValidEmail(email) ||
+    typeof password !== 'string' ||
+    !password
+  ) {
     return {
       error: 'Enter your email address and password.',
     };
@@ -147,16 +174,25 @@ export async function signInAdmin(
   redirect(safeAdminDestination(formData.get('next')));
 }
 
+// --------------------------------------------------
+// Sign out
+// --------------------------------------------------
+
 export async function signOutAdmin(): Promise<void> {
   try {
     const supabase = await createClient();
+
     await supabase.auth.signOut();
   } finally {
     redirect('/admin/request-access');
   }
 }
 
-// Passwordless admin authentication.
+// --------------------------------------------------
+// Passwordless admin login
+// Includes development-only error logging
+// --------------------------------------------------
+
 export async function requestAdminMagicLink(
   formData: FormData
 ): Promise<void> {
@@ -167,20 +203,47 @@ export async function requestAdminMagicLink(
     try {
       const supabase = await createClient();
 
-      await supabase.auth.signInWithOtp({
+      const { error } = await supabase.auth.signInWithOtp({
         email: email.trim(),
         options: {
           emailRedirectTo: redirectTo,
           shouldCreateUser: false,
         },
       });
-    } catch {
-      // Do not reveal account existence.
+
+      // Only log details during local development.
+      // Never expose Supabase authentication errors
+      // to visitors or production logs.
+      if (error && process.env.NODE_ENV !== 'production') {
+        console.error('Staging magic-link error:', {
+          status: error.status,
+          code: error.code,
+          message: error.message,
+        });
+      }
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.error('Staging magic-link unexpected error:', {
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Unknown error',
+        });
+      }
     }
+  } else if (process.env.NODE_ENV !== 'production') {
+    console.warn(
+      'Staging magic-link request skipped: invalid email or callback configuration.'
+    );
   }
 
+  // Generic response prevents account enumeration.
   redirect('/admin/request-access');
 }
+
+// --------------------------------------------------
+// Request password recovery
+// --------------------------------------------------
 
 export async function requestPasswordRecovery(
   _previousState: RecoveryRequestState,
@@ -189,7 +252,9 @@ export async function requestPasswordRecovery(
   const email = formData.get('email');
 
   if (!isValidEmail(email)) {
-    return { error: 'Enter a valid email address.' };
+    return {
+      error: 'Enter a valid email address.',
+    };
   }
 
   const redirectTo = recoveryRedirectUrl();
@@ -203,10 +268,10 @@ export async function requestPasswordRecovery(
   try {
     const supabase = await createClient();
 
-    const { error } = await supabase.auth.resetPasswordForEmail(
-      email.trim(),
-      { redirectTo }
-    );
+    const { error } =
+      await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo,
+      });
 
     if (error) {
       return {
@@ -231,6 +296,10 @@ export async function requestPasswordRecovery(
   }
 }
 
+// --------------------------------------------------
+// Reset administrator password
+// --------------------------------------------------
+
 export async function resetAdminPassword(
   _previousState: ResetPasswordState,
   formData: FormData
@@ -253,7 +322,8 @@ export async function resetAdminPassword(
     };
   }
 
-  const authorization = await getRecoveryAuthorization();
+  const authorization =
+    await getRecoveryAuthorization();
 
   if (authorization.status !== 'authorized') {
     return {

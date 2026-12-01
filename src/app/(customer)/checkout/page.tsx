@@ -5,10 +5,10 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { FormEvent, useState } from 'react';
 import { useCart } from '@/context/CartContext';
-import { createWhatsAppOrderUrl, KUWAIT_GOVERNORATES, type CheckoutDetails, validateCheckoutDetails } from '@/lib/checkout';
+import { KUWAIT_GOVERNORATES, type CheckoutDetails, validateCheckoutDetails } from '@/lib/checkout';
+import { prepareWhatsAppOrder } from './actions';
 import { formatKwd } from '@/lib/currency';
 import { useI18n } from '@/lib/i18n';
-import { useStorefrontData } from '@/context/StorefrontDataContext';
 import { ManagedImage } from '@/ui/media/ManagedImage';
 
 const emptyDetails: CheckoutDetails = {
@@ -18,7 +18,6 @@ const emptyDetails: CheckoutDetails = {
 export default function CheckoutPage() {
   const { locale, t } = useI18n();
   const { items, total } = useCart();
-  const { whatsappNumber } = useStorefrontData();
   const [details, setDetails] = useState<CheckoutDetails>(emptyDetails);
   const [errors, setErrors] = useState<Partial<Record<keyof CheckoutDetails, string>>>({});
   const [submitError, setSubmitError] = useState('');
@@ -31,14 +30,18 @@ export default function CheckoutPage() {
     if (submitError) setSubmitError('');
   };
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (items.length === 0) return;
     const validationErrors = validateCheckoutDetails(details, locale);
     if (Object.keys(validationErrors).length) { setErrors(validationErrors); return; }
-    const url = createWhatsAppOrderUrl(items, details, locale, whatsappNumber);
     try {
-      window.location.assign(url);
+      const result = await prepareWhatsAppOrder(items, details, locale);
+      if (!result.url) {
+        setSubmitError(ar ? 'تعذر التحقق من الأسعار أو التوفر. يرجى مراجعة السلة والمحاولة لاحقاً.' : 'We could not verify current prices or availability. Please review your cart and try again.');
+        return;
+      }
+      window.location.assign(result.url);
     } catch {
       setSubmitError(t('checkout.whatsapp_failed'));
     }

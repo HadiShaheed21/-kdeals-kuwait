@@ -5,8 +5,7 @@ import { useState, type ChangeEvent } from 'react';
 import { AlertTriangle, FileCheck2, FileUp, ShieldCheck, UploadCloud } from 'lucide-react';
 import { canSubmitImportDryRun, preparePortableImport, type ImportPlanIssue, type PreparedPortableImport } from '@/lib/cms-migration/import-plan';
 import { importWarningKey, requiredImportConfirmation } from '@/lib/cms-migration/import-executor';
-import { runOwnerImportDryRun, type OwnerImportDryRunResult } from '@/app/admin/supabase-import/actions';
-import { createNormalizedImportPayload } from '@/lib/cms-migration/normalized-payload';
+import { finalizeStagingBatch, inspectStagingBatch, runOwnerImportDryRun, type OwnerImportDryRunResult } from '@/app/admin/supabase-import/actions';
 import type { PortableCmsExport } from '@/lib/cms-migration/portable';
 import { startStagingImportAction, verifyAndApplyStagingImportAction } from '@/app/admin/supabase-import/execution-actions';
 import { createClient } from '@/lib/supabase/client';
@@ -15,23 +14,42 @@ export function CmsImportWorkbench({ destinationProject, stagingExecutionEnabled
   const [busy, setBusy] = useState<'prepare' | 'remote' | 'execute' | null>(null);
   const [prepared, setPrepared] = useState<PreparedPortableImport | null>(null);
   const [source, setSource] = useState<PortableCmsExport | null>(null);
+  const [sourceText, setSourceText] = useState('');
   const [remoteResult, setRemoteResult] = useState<OwnerImportDryRunResult | null>(null);
   const [executionResult, setExecutionResult] = useState<{ batchId: string; recordsImported: number; mediaVerified: number } | null>(null);
   const [notice, setNotice] = useState('');
   const [acknowledgedWarnings, setAcknowledgedWarnings] = useState<string[]>([]);
   const [confirmation, setConfirmation] = useState('');
+  const [batchId, setBatchId] = useState('6f94b868-d308-4489-bb56-0d396e36cd0e');
+  const [batchAudit, setBatchAudit] = useState<Awaited<ReturnType<typeof inspectStagingBatch>> | null>(null);
+  const [finalizeConfirmation, setFinalizeConfirmation] = useState('');
 
   const chooseExport = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    setBusy('prepare'); setPrepared(null); setSource(null); setRemoteResult(null); setExecutionResult(null); setNotice(''); setAcknowledgedWarnings([]); setConfirmation('');
+    setBusy('prepare'); setPrepared(null); setSource(null); setSourceText(''); setRemoteResult(null); setExecutionResult(null); setNotice(''); setAcknowledgedWarnings([]); setConfirmation('');
     try {
+      if (!globalThis.crypto?.subtle) {
+        setNotice('Import preparation requires a secure browser context. Open the site at http://localhost:3000 or use HTTPS.');
+        return;
+      }
       const text = await file.text();
-      setPrepared(await preparePortableImport(text));
+      const result = await preparePortableImport(text);
+      setPrepared(result);
+      if (!result.manifest) {
+        setNotice('The selected export failed validation. See the validation details below. No data was changed.');
+        return;
+      }
+      setSourceText(text);
       setSource(JSON.parse(text) as PortableCmsExport);
-    } catch {
-      setNotice('The export could not be prepared. The original local export was not changed.');
+    } catch (error) {
+      const detail = error instanceof DOMException && error.name === 'NotReadableError'
+        ? 'The browser could not read the selected file. Select a readable local JSON file.'
+        : error instanceof SyntaxError
+          ? 'The selected file is not valid JSON.'
+          : 'The browser could not prepare the export. Check the browser console and try a supported K DEALS export.';
+      setNotice(`${detail} The original export was not changed.`);
     } finally { setBusy(null); }
   };
 
@@ -40,8 +58,7 @@ export function CmsImportWorkbench({ destinationProject, stagingExecutionEnabled
     setBusy('execute'); setNotice(''); setExecutionResult(null);
     try {
       const confirmationInput = { confirmation, acknowledgedWarningKeys: acknowledgedWarnings };
-      const payload = await createNormalizedImportPayload(source, prepared.manifest);
-      const started = await startStagingImportAction(prepared.manifest, payload, confirmationInput);
+      const started = await startStagingImportAction({ exportText: sourceText }, prepared.manifest.sourceFingerprint, confirmationInput);
       const supabase = createClient();
       for (const plan of started.storageUploads) {
         const media = source.media.find((item) => item.id === plan.legacyMediaId);
@@ -65,8 +82,8 @@ export function CmsImportWorkbench({ destinationProject, stagingExecutionEnabled
   const runDryRun = async () => {
     if (!prepared?.manifest || !canSubmitImportDryRun(prepared.manifest)) return;
     setBusy('remote'); setNotice(''); setRemoteResult(null);
-    try { setRemoteResult(await runOwnerImportDryRun(prepared.manifest, { confirmation, acknowledgedWarningKeys: acknowledgedWarnings })); }
-    catch { setNotice('The owner-only remote dry run could not be completed. No database or Storage write was attempted.'); }
+    try { const result = await runOwnerImportDryRun({ exportText: sourceText }, prepared.manifest.sourceFingerprint, { confirmation, acknowledgedWarningKeys: acknowledgedWarnings }); if ('error' in result) setNotice(result.error); else setRemoteResult(result); }
+    catch { setNotice('The preflight request could not be processed. Check the server logs and request size; no database or Storage write was attempted.'); }
     finally { setBusy(null); }
   };
 
@@ -75,6 +92,8 @@ export function CmsImportWorkbench({ destinationProject, stagingExecutionEnabled
     <header className="mt-5 rounded-3xl bg-gradient-to-br from-purple-800 via-purple-700 to-orange-500 px-5 py-6 text-white shadow-lg sm:px-8"><p className="text-xs font-bold uppercase tracking-[.16em] text-orange-100">Stage 6 · execution preflight</p><h1 className="mt-2 text-3xl font-extrabold">CMS import preflight</h1><p className="mt-2 max-w-3xl text-sm leading-6 text-white/90">Create deterministic legacy-to-UUID mappings, validate media upload plans, acknowledge review warnings, and check remote idempotency state. Products remain drafts after atomic apply.</p></header>
     <section className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950"><div className="flex gap-3"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" /><p>{stagingExecutionEnabled ? <><strong>Staging execution enabled.</strong> This active-owner workflow stages metadata server-side, uploads to private Storage under RLS, verifies every checksum server-side, and applies draft-only records atomically.</> : <><strong>Write barrier active.</strong> Execution is disabled unless the server is explicitly configured for the approved staging project.</>}</p></div></section>
     {notice && <p role="status" className="mt-4 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800">{notice}</p>}
+    {batchAudit && <section className="mt-5 rounded-2xl border border-amber-200 bg-white p-5"><h2 className="font-extrabold">Batch reconciliation</h2>{batchAudit.issues.length ? <ul className="mt-2 text-sm text-red-800">{batchAudit.issues.map((issue, index) => <li key={`${issue}-${index}`}>{issue}</li>)}</ul> : <p className="mt-2 text-sm text-emerald-700">Staged records, mappings, draft statuses, and verified media plans match.</p>}<label className="mt-3 block text-sm font-bold">Type FINALIZE {batchId}<input value={finalizeConfirmation} onChange={(event) => setFinalizeConfirmation(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 p-2" /></label><button type="button" disabled={!stagingExecutionEnabled || batchAudit.status !== 'reconciling' || batchAudit.issues.length > 0 || finalizeConfirmation !== `FINALIZE ${batchId}` || busy !== null} onClick={async () => { setBusy('remote'); try { await finalizeStagingBatch(batchId, finalizeConfirmation); setNotice('Staging batch finalized. Products remain drafts.'); setBatchAudit(null); setFinalizeConfirmation(''); } catch { setNotice('Finalization failed or reconciliation changed. Inspect the batch again.'); setBatchAudit(null); } finally { setBusy(null); } }} className="mt-3 rounded-lg bg-purple-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">Finalize staging batch</button></section>}
+    <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5"><h2 className="font-extrabold">Inspect existing staging batch</h2><p className="mt-1 text-sm text-slate-600">Read-only ownership, mappings, and draft-status checks. Finalization remains unavailable until full reconciliation is verified.</p><div className="mt-3 flex flex-wrap gap-2"><input aria-label="Batch ID" value={batchId} onChange={(event) => { setBatchId(event.target.value); setBatchAudit(null); }} className="min-h-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-3" placeholder="Batch UUID" /><button type="button" className="rounded-lg bg-purple-700 px-4 py-2 text-sm font-bold text-white" onClick={async () => { setBatchAudit(null); try { setBatchAudit(await inspectStagingBatch(batchId)); } catch { setNotice('Could not inspect the batch. Check the ID, staging connection, and active owner session.'); } }}>Inspect batch</button></div>{batchAudit && <p role="status" className="mt-3 text-sm">Status: {batchAudit.status}; staged mappings: {batchAudit.plannedMappings}; recorded: {batchAudit.recordedMappings}; missing: {batchAudit.missingMappings}; missing or non-draft products: {batchAudit.productsNotDraft}.</p>}</section>
     <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-lg font-extrabold">1. Select the validated portable export</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">The file is parsed in the browser. Its SHA-256 fingerprint is calculated from the original JSON text; the file itself is never edited.</p></div><label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-purple-700 px-4 text-sm font-bold text-white hover:bg-purple-800"><FileUp className="h-4 w-4" />{busy === 'prepare' ? 'Preparing…' : 'Choose export'}<input className="sr-only" type="file" accept="application/json" disabled={busy !== null} onChange={chooseExport} /></label></div></section>
     {prepared && <PreparationReport prepared={prepared} onDryRun={runDryRun} onExecute={executeStagingImport} busy={busy !== null} stagingExecutionEnabled={stagingExecutionEnabled} acknowledgedWarnings={acknowledgedWarnings} setAcknowledgedWarnings={setAcknowledgedWarnings} confirmation={confirmation} setConfirmation={setConfirmation} destinationProject={destinationProject} />}
     {remoteResult && <RemoteDryRunReport result={remoteResult} />}

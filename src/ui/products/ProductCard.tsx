@@ -1,12 +1,13 @@
 'use client';
 
 import { Heart, Plus } from 'lucide-react';
-import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { formatKwd } from '@/lib/currency';
 import { useI18n } from '@/lib/i18n';
 import Link from 'next/link';
 import { ManagedImage } from '@/ui/media/ManagedImage';
+import { useStorefrontData } from '@/context/StorefrontDataContext';
+import { useRouter } from 'next/navigation';
 
 interface ProductCardProps {
   image: string;
@@ -25,17 +26,19 @@ interface ProductCardProps {
   href?: string;
 }
 
-export function ProductCard({ image, name, nameAr, productId, originalPrice, price, discountPercent, isBestseller = false, isNew = false, badgeLabel, onWishlist, onAddToCart, className = '', href }: ProductCardProps) {
-  const { add } = useCart();
+export function ProductCard({ image, name, productId, originalPrice, price, discountPercent, isBestseller = false, isNew = false, badgeLabel, onWishlist, className = '', href }: ProductCardProps) {
   const { toggle, isIn } = useWishlist();
   const { locale } = useI18n();
+  const { products } = useStorefrontData();
+  const router = useRouter();
+  const product = products.find((item) => item.id === productId || (href && (href === `/products/${item.slug}` || href === `/products/${item.id}`)));
+  const hasVariants = Boolean(product?.variants?.length);
   const inWishlist = productId ? isIn(productId) : false;
   const localizedHref = href && (href.startsWith('/en/') || href.startsWith('/ar/') || href === '/en' || href === '/ar') ? href : href ? `/${locale}${href}` : undefined;
 
   const addProduct = () => {
-    if (onAddToCart) return onAddToCart();
-    if (!productId) return;
-    add({ productId, name, nameAr: nameAr ?? name, price, quantity: 1, image });
+    if (!product || !product.active) return;
+    router.push(`/${locale}/products/${encodeURIComponent(product.slug)}`);
   };
 
   const toggleProductWishlist = () => {
@@ -56,7 +59,7 @@ export function ProductCard({ image, name, nameAr, productId, originalPrice, pri
         <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5"><span className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">{formatKwd(price)}</span>{originalPrice > price && <span className="text-[10px] text-slate-400 line-through sm:text-xs">{formatKwd(originalPrice)}</span>}</div>
         <div className="mt-auto grid grid-cols-[40px_1fr] gap-1.5 pt-2.5 sm:grid-cols-[44px_1fr] sm:gap-2 sm:pt-3">
           <button type="button" onClick={toggleProductWishlist} aria-label={`Toggle wishlist for ${name}`} aria-pressed={inWishlist} className={`inline-flex min-h-10 items-center justify-center rounded-xl border transition focus-visible:outline-2 focus-visible:outline-orange-600 ${inWishlist ? 'border-purple-200 bg-purple-50 text-purple-700' : 'border-slate-200 text-slate-600 hover:border-purple-300 hover:bg-purple-50 hover:text-purple-700'}`}><Heart aria-hidden="true" className="h-4 w-4" fill={inWishlist ? 'currentColor' : 'none'} strokeWidth={1.8} /></button>
-          <button type="button" onClick={addProduct} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl bg-orange-500 px-2 text-xs font-extrabold text-white transition hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 sm:px-3 sm:text-sm"><Plus aria-hidden="true" className="h-3.5 w-3.5 sm:h-4 sm:w-4" />Add</button>
+          <button type="button" onClick={addProduct} disabled={!product || !product.active || (!hasVariants && product.stock <= 0)} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl bg-orange-500 px-2 text-xs font-extrabold text-white transition hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 disabled:opacity-50 sm:px-3 sm:text-sm"><Plus aria-hidden="true" className="h-3.5 w-3.5 sm:h-4 sm:w-4" />{hasVariants ? (locale === 'ar' ? 'اختر خياراً' : 'Choose option') : (locale === 'ar' ? 'عرض المنتج' : 'View product')}</button>
         </div>
       </div>
     </article>

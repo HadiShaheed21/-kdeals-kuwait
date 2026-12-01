@@ -13,7 +13,7 @@ interface RecoveryGrant {
 
 function getRecoverySecret(): string | null {
   const secret = process.env.SUPABASE_RECOVERY_COOKIE_SECRET;
-  return secret && secret.length >= 32 ? secret : null;
+  return secret && secret.length >= 32 && !/[<>]/.test(secret) ? secret : null;
 }
 
 function signature(payload: string, secret: string): string {

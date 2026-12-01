@@ -1,8 +1,12 @@
 'use server';
 
-import { readAdminCmsSnapshot, readOwnerImportState } from '@/lib/supabase/cms/repository';
-import type { ImportPreparationManifest, LegacyIdMapping, StorageUploadPlan } from '@/lib/cms-migration/import-plan';
+import { CmsDataAccessError, readAdminCmsSnapshot, readOwnerImportState } from '@/lib/supabase/cms/repository';
+import { preparePortableImport, type LegacyIdMapping, type StorageUploadPlan } from '@/lib/cms-migration/import-plan';
 import { validateExecutionPreflight, type ImportExecutionConfirmation } from '@/lib/cms-migration/import-executor';
+import { getAdminAuthorization } from '@/lib/supabase/admin-auth';
+import { createClient } from '@/lib/supabase/server';
+import { isStagingExecutionEnabled } from '@/lib/supabase/cms/import-apply';
+import { getTrustedStagingImportClient } from '@/lib/supabase/cms/trusted-import';
 
 export interface OwnerImportDryRunResult {
   sourceFingerprint: string;
@@ -14,6 +18,89 @@ export interface OwnerImportDryRunResult {
   acknowledgedWarnings: number;
   executionEnabled: false;
   notes: string[];
+}
+
+/** Read-only batch audit; finalization remains blocked until transactional reconciliation is available. */
+export async function inspectStagingBatch(batchId: string): Promise<{ status: string; plannedMappings: number; recordedMappings: number; missingMappings: number; ownershipMatches: boolean; productsNotDraft: number; issues: string[] }> {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL !== 'https://ncjtivoghlbbqlkfxrzs.supabase.co') throw new Error('Staging project required.');
+  const auth = await getAdminAuthorization();
+  if (auth.status !== 'authorized' || auth.role !== 'owner') throw new Error('An active owner session is required.');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) throw new Error('Invalid batch ID.');
+  const client = await createClient();
+  const { data: batch, error } = await client.from('import_batches').select('status,owner_user_id,source_fingerprint').eq('id', batchId).maybeSingle();
+  if (error || !batch || batch.owner_user_id !== auth.userId) throw new Error('Batch not found or not owned by the signed-in owner.');
+  const [{ data: staged, error: payloadError }, { data: mappings, error: mappingError }] = await Promise.all([
+    client.from('import_batch_payloads').select('payload').eq('batch_id', batchId).maybeSingle(),
+    client.from('legacy_id_map').select('entity_type,legacy_id,entity_id').eq('source_fingerprint', batch.source_fingerprint),
+  ]);
+  if (payloadError || mappingError || !staged || !Array.isArray(staged.payload?.mappings) || !Array.isArray(staged.payload?.products)) throw new Error('Could not read the staged payload and mappings.');
+  const expected = staged.payload.mappings as Array<{ entity_type: string; legacy_id: string; entity_id: string }>;
+  const actual = new Set((mappings ?? []).map((item) => `${item.entity_type}:${item.legacy_id}:${item.entity_id}`));
+  const productIds = (staged.payload.products as Array<{ id: string }>).map((product) => product.id);
+  const { data: products, error: productError } = productIds.length ? await client.from('products').select('id,status').in('id', productIds) : { data: [], error: null };
+  if (productError) throw new Error('Could not inspect imported product statuses.');
+  const snapshot = await readAdminCmsSnapshot();
+  const payload = staged.payload as Record<string, unknown>;
+  const issues: string[] = [];
+  const tables: Array<[string, unknown[], string[]]> = [
+    ['categories', snapshot.categories, ['id']], ['products', snapshot.products, ['id']],
+    ['translations', snapshot.translations, ['product_id', 'locale']], ['variants', snapshot.variants, ['id']],
+    ['product_media', snapshot.productMedia, ['product_id', 'media_asset_id']], ['documents', snapshot.documents, ['id']],
+    ['sections', snapshot.homepageSections, ['id']], ['section_products', snapshot.homepageSectionProducts, ['section_id', 'product_id']],
+    ['banners', snapshot.banners, ['id']], ['navigation', snapshot.navigation, ['id']], ['media_assets', snapshot.mediaAssets, ['id']],
+  ];
+  const numeric = new Set(['price', 'original_price', 'discount_percent', 'price_adjustment']);
+  for (const [name, rows, keys] of tables) {
+    const planned = payload[name];
+    if (!Array.isArray(planned)) { issues.push(`${name}: missing staged rows`); continue; }
+    for (const raw of planned) {
+      const item = raw as Record<string, unknown>;
+      const found = (rows as Record<string, unknown>[]).find((row) => keys.every((key) => row[key] === item[key]));
+      if (!found) { issues.push(`${name}: missing record`); continue; }
+      const ignored = name === 'media_assets' ? new Set(['legacy_id', 'sha256']) : new Set<string>();
+      if (name === 'media_assets' && found.legacy_media_id !== item.legacy_id) issues.push('media_assets: legacy identifier differs');
+      for (const [key, value] of Object.entries(item)) {
+        if (ignored.has(key)) continue;
+        const actualValue = found[key];
+        const equal = numeric.has(key) && value !== null && actualValue !== null ? Number(value) === Number(actualValue) : JSON.stringify(value) === JSON.stringify(actualValue);
+        if (!equal) issues.push(`${name}: ${key} differs`);
+      }
+    }
+  }
+  if (!payload.settings || typeof payload.settings !== 'object' || !snapshot.storeSettings) issues.push('Store settings are missing.');
+  else for (const [key, value] of Object.entries(payload.settings)) {
+    const actualValue = (snapshot.storeSettings as unknown as Record<string, unknown>)[key];
+    if (key === 'free_delivery_threshold' && value !== null && actualValue !== null ? Number(value) !== Number(actualValue) : JSON.stringify(value) !== JSON.stringify(actualValue)) issues.push(`settings: ${key} differs`);
+  }
+  const { data: mediaPlans, error: mediaError } = await client.from('import_batch_media').select('media_asset_id,storage_bucket,storage_path,sha256,byte_size,upload_status').eq('batch_id', batchId);
+  if (mediaError) throw new Error('Could not inspect batch media.');
+  const stagedMedia = Array.isArray(payload.media_assets) ? payload.media_assets as Array<Record<string, unknown>> : [];
+  if ((mediaPlans ?? []).length !== stagedMedia.length) issues.push('Media plan count differs from staged media.');
+  for (const item of stagedMedia) {
+    const plan = (mediaPlans ?? []).find((row) => row.media_asset_id === item.id);
+    if (!plan || plan.upload_status !== 'verified' || plan.storage_bucket !== item.storage_bucket || plan.storage_path !== item.storage_path || plan.sha256 !== item.sha256 || Number(plan.byte_size) !== Number(item.byte_size)) { issues.push('Media verification plan differs.'); continue; }
+    const { data: object, error: objectError } = await client.storage.from(plan.storage_bucket).download(plan.storage_path);
+    if (objectError || !object || object.size !== Number(plan.byte_size)) { issues.push('Media object is missing or has a different size.'); continue; }
+    const digest = await crypto.subtle.digest('SHA-256', await object.arrayBuffer());
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (hash !== plan.sha256.toLowerCase()) issues.push('Media object checksum differs.');
+  }
+  const missingMappings = expected.filter((item) => !actual.has(`${item.entity_type}:${item.legacy_id}:${item.entity_id}`)).length;
+  const productsNotDraft = productIds.length - (products ?? []).filter((product) => product.status === 'draft').length;
+  if (actual.size !== expected.length) issues.push('Recorded mapping count differs from staged mappings.');
+  if (missingMappings) issues.push('One or more staged mappings are missing.');
+  if (productsNotDraft) issues.push('One or more products are missing or not drafts.');
+  return { status: batch.status, ownershipMatches: true, plannedMappings: expected.length, recordedMappings: actual.size, missingMappings, productsNotDraft, issues };
+}
+
+export async function finalizeStagingBatch(batchId: string, confirmation: string): Promise<void> {
+  if (!isStagingExecutionEnabled()) throw new Error('Staging execution is disabled.');
+  if (confirmation !== `FINALIZE ${batchId}`) throw new Error('Confirmation phrase does not match.');
+  const audit = await inspectStagingBatch(batchId);
+  if (audit.status !== 'reconciling' || audit.issues.length) throw new Error('Batch reconciliation did not pass.');
+  const { client, ownerId } = await getTrustedStagingImportClient();
+  const { data, error } = await client.rpc('trusted_finalize_cms_import', { p_owner: ownerId, p_batch: batchId });
+  if (error || data?.status !== 'completed') throw new Error('The staging finalization RPC did not complete.');
 }
 
 function isFingerprint(value: string): boolean { return /^[a-f0-9]{64}$/i.test(value); }
@@ -33,17 +120,42 @@ function validStoragePlans(plans: StorageUploadPlan[]): boolean {
 }
 
 /**
- * Owner-only and read-only. The client sends the plan metadata, never the
- * portable export's base64 media payload. This action checks RLS-protected
+ * Owner-only and read-only. Rebuild the plan from the original export rather
+ * than decoding a nested client-supplied manifest. This action checks RLS-protected
  * bookkeeping for replay/conflict signals but cannot insert or upload.
  */
-export async function runOwnerImportDryRun(manifest: ImportPreparationManifest, confirmation: ImportExecutionConfirmation): Promise<OwnerImportDryRunResult> {
+export async function runOwnerImportDryRun(input: { exportText: string }, expectedFingerprint: string, confirmation: ImportExecutionConfirmation): Promise<OwnerImportDryRunResult | { error: string }> {
+  try {
+    return await runPreflight(input.exportText, expectedFingerprint, confirmation);
+  } catch (error) {
+    const safeMessage = error instanceof CmsDataAccessError ? error.message : error instanceof Error && [
+      'Import preflight is restricted to the staging project.',
+      'An active owner session is required.',
+      'Supabase is not configured.',
+      'The export is invalid or differs from the reviewed file.',
+      'The import preparation manifest is invalid. Create a new dry run from the original portable export.',
+      'Unsupported or malformed import plan. Recreate it from a portable export.',
+      'The import plan contains blocking validation errors.',
+      'Every review warning must be explicitly acknowledged before preflight.',
+      'The source-fingerprint confirmation phrase does not match this import plan.',
+    ].includes(error.message) ? error.message : 'A staging database read or export validation failed. Check the server logs and owner permissions.';
+    console.error('CMS preflight failed:', error instanceof Error && 'code' in error ? String(error.code) : 'preflight_error');
+    return { error: safeMessage };
+  }
+}
+
+async function runPreflight(exportText: string, expectedFingerprint: string, confirmation: ImportExecutionConfirmation): Promise<OwnerImportDryRunResult> {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL !== 'https://ncjtivoghlbbqlkfxrzs.supabase.co') throw new Error('Import preflight is restricted to the staging project.');
+  const state = await readOwnerImportState();
+  const prepared = await preparePortableImport(exportText);
+  const manifest = prepared.manifest;
+  if (!manifest || manifest.sourceFingerprint !== expectedFingerprint) throw new Error('The export is invalid or differs from the reviewed file.');
   if (manifest.format !== 'kdeals-stage5-import-plan' || manifest.version !== 1 || !isFingerprint(manifest.sourceFingerprint) || !uniqueMappings(manifest.mappings) || !validStoragePlans(manifest.storageUploads)) {
     throw new Error('The import preparation manifest is invalid. Create a new dry run from the original portable export.');
   }
 
   const preflight = validateExecutionPreflight(manifest, confirmation);
-  const [state, snapshot] = await Promise.all([readOwnerImportState(), readAdminCmsSnapshot()]);
+  const snapshot = await readAdminCmsSnapshot();
   const existingBatches = state.importBatches
     .filter((batch) => batch.source_fingerprint === manifest.sourceFingerprint)
     .map((batch) => ({ status: batch.status, recordsImported: batch.records_imported }));

@@ -3,6 +3,8 @@ import 'server-only';
 import { connection } from 'next/server';
 import { getAdminAuthorization } from '@/lib/supabase/admin-auth';
 import { createClient } from '@/lib/supabase/server';
+import { createServerClient } from '@supabase/ssr';
+import { getSupabasePublicConfig } from '@/lib/supabase/config';
 import type {
   CmsAdminSnapshot,
   CmsCreateInput,
@@ -82,7 +84,13 @@ async function requireOwnerClient(): Promise<ServerClient> {
 /** Uses the public RLS surface only; it never accesses media asset paths. */
 export async function readPublicCmsSnapshot(): Promise<CmsPublicSnapshot> {
   await connection();
-  const client = await createClient();
+  const config = getSupabasePublicConfig();
+  if (!config) throw new CmsDataAccessError('Supabase is not configured.', 'unavailable');
+  // Always use an anonymous identity: an admin browsing the storefront must
+  // not widen public RLS reads to include their own draft catalog.
+  const client = createServerClient(config.url, config.publishableKey, {
+    cookies: { getAll: () => [], setAll: () => {} },
+  });
   const [
     categories, products, translations, variants, productMedia, documents,
     banners, homepageSections, homepageSectionProducts, navigation, storeSettings,
