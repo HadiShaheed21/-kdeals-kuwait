@@ -2,7 +2,7 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 
 import { getAdminAuthorization } from '@/lib/supabase/admin-auth';
 import { getRecoveryAuthorization } from '@/lib/supabase/recovery-auth';
@@ -26,6 +26,11 @@ export interface LoginState {
 }
 
 export interface RecoveryRequestState {
+  error?: string;
+  message?: string;
+}
+
+export interface MagicLinkRequestState {
   error?: string;
   message?: string;
 }
@@ -194,51 +199,38 @@ export async function signOutAdmin(): Promise<void> {
 // --------------------------------------------------
 
 export async function requestAdminMagicLink(
+  _previousState: MagicLinkRequestState,
   formData: FormData
-): Promise<void> {
+): Promise<MagicLinkRequestState> {
   const email = formData.get('email');
   const redirectTo = adminMagicLinkRedirectUrl();
+  const genericMessage = 'If this address is eligible, a sign-in link has been requested. Check your inbox and spam folder, and open the link in this browser.';
 
-  if (isValidEmail(email) && redirectTo) {
+  if (!isValidEmail(email)) return { error: 'Enter a valid email address.' };
+  if (!redirectTo) return { error: 'Admin sign-in is not configured. Contact the site administrator.' };
+  const origin = (await headers()).get('origin');
+  if (origin) {
     try {
-      const supabase = await createClient();
-
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: {
-          emailRedirectTo: redirectTo,
-          shouldCreateUser: false,
-        },
-      });
-
-      // Only log details during local development.
-      // Never expose Supabase authentication errors
-      // to visitors or production logs.
-      if (error && process.env.NODE_ENV !== 'production') {
-        console.error('Staging magic-link error:', {
-          status: error.status,
-          code: error.code,
-          message: error.message,
-        });
-      }
-    } catch (error) {
-      if (process.env.NODE_ENV !== 'production') {
-        console.error('Staging magic-link unexpected error:', {
-          message:
-            error instanceof Error
-              ? error.message
-              : 'Unknown error',
-        });
-      }
+      if (new URL(origin).origin !== new URL(redirectTo).origin) return { error: 'Admin sign-in is not configured for this site address. Contact the site administrator.' };
+    } catch {
+      return { error: 'Admin sign-in is not configured for this site address. Contact the site administrator.' };
     }
-  } else if (process.env.NODE_ENV !== 'production') {
-    console.warn(
-      'Staging magic-link request skipped: invalid email or callback configuration.'
-    );
   }
 
-  // Generic response prevents account enumeration.
-  redirect('/admin/request-access');
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.signInWithOtp({
+      email: email.trim(),
+      options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
+    });
+    if (error?.status === 429 || error?.code === 'over_email_send_rate_limit' || error?.code === 'over_request_rate_limit') return { error: 'Too many sign-in requests. Please wait before trying again.' };
+    if (error?.code === 'email_provider_disabled') return { error: 'Email sign-in is not configured. Contact the site administrator.' };
+    if (error && (!error.status || error.status >= 500)) return { error: 'Unable to request a sign-in link right now. Please try again later.' };
+    // Other responses may depend on whether an account exists. Do not reveal that.
+    return { message: genericMessage };
+  } catch {
+    return { error: 'Unable to request a sign-in link right now. Please try again later.' };
+  }
 }
 
 // --------------------------------------------------
