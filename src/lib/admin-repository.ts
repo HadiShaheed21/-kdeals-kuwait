@@ -15,6 +15,8 @@ export interface AdminVariant {
 }
 
 export interface AdminProduct extends Product {
+  remoteRevision?: number;
+  removedVariantIds?: string[];
   slug: string;
   descriptionEn?: string;
   descriptionAr?: string;

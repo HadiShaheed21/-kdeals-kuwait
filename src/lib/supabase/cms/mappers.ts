@@ -83,6 +83,7 @@ export function mapCmsSnapshotToLocalShape(snapshot: CmsPublicSnapshot | CmsAdmi
       .map((document) => ({ mediaId: productMediaUrl(product.id, document.media_asset_id, true), label: document.label_en }));
     return {
       id: product.legacy_id || product.id,
+      remoteRevision: product.cms_revision,
       slug: product.slug,
       categoryId: product.category_id ? categoryIds.get(product.category_id) || product.category_id : '',
       nameEn: english?.name || product.slug,
