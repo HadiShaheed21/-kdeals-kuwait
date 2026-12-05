@@ -77,7 +77,14 @@ function isValidEmail(value: unknown): value is string {
 function callbackRedirectUrl(
   destination: '/admin' | '/admin/reset-password'
 ): string | null {
-  const appUrl = process.env.NEXT_PUBLIC_SITE_URL;
+  const configuredUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  // Vercel's deployment hostname is trusted platform configuration, not a
+  // request header. Restrict fallback to Preview and an actual Vercel host.
+  const previewHost = process.env.VERCEL_ENV === 'preview' ? process.env.VERCEL_URL?.trim() : undefined;
+  const previewUrl = previewHost && /^[a-z0-9-]+\.vercel\.app$/i.test(previewHost)
+    ? `https://${previewHost}`
+    : undefined;
+  const appUrl = configuredUrl || previewUrl;
 
   if (!appUrl) {
     return null;
@@ -207,7 +214,7 @@ export async function requestAdminMagicLink(
   const genericMessage = 'If this address is eligible, a sign-in link has been requested. Check your inbox and spam folder, and open the link in this browser.';
 
   if (!isValidEmail(email)) return { error: 'Enter a valid email address.' };
-  if (!redirectTo) return { error: 'Admin sign-in is not configured. Contact the site administrator.' };
+  if (!redirectTo) return { error: 'Admin sign-in needs a valid HTTPS site URL in this deployment. Contact the site administrator.' };
   const origin = (await headers()).get('origin');
   if (origin) {
     try {
