@@ -36,6 +36,24 @@ test('preview fallback uses the Vercel deployment hostname and preserves origin 
   assert.equal(sent, undefined);
 });
 
+test('preview accepts only the exact Vercel-provided deployment or branch origin', async () => {
+  process.env.NEXT_PUBLIC_SITE_URL = 'https://older-preview.vercel.app';
+  process.env.VERCEL_ENV = 'preview';
+  process.env.VERCEL_URL = 'current-deployment.vercel.app';
+  process.env.VERCEL_BRANCH_URL = 'store-git-preview.vercel.app';
+  origin = 'https://current-deployment.vercel.app'; sent = undefined;
+  assert.ok((await actions.requestAdminMagicLink({}, form)).message);
+  assert.equal(sent.options.emailRedirectTo, 'https://current-deployment.vercel.app/auth/callback?next=%2Fadmin');
+  origin = 'https://store-git-preview.vercel.app'; sent = undefined;
+  assert.ok((await actions.requestAdminMagicLink({}, form)).message);
+  assert.equal(sent.options.emailRedirectTo, 'https://store-git-preview.vercel.app/auth/callback?next=%2Fadmin');
+  origin = 'https://attacker.vercel.app'; sent = undefined;
+  assert.match((await actions.requestAdminMagicLink({}, form)).error, /site address/);
+  assert.equal(sent, undefined);
+  process.env.VERCEL_ENV = 'production'; origin = 'https://current-deployment.vercel.app';
+  assert.match((await actions.requestAdminMagicLink({}, form)).error, /site address/);
+});
+
 test('invalid configured URLs and non-preview environments fail closed', async () => {
   origin = null; process.env.NEXT_PUBLIC_SITE_URL = 'not-a-url';
   assert.match((await actions.requestAdminMagicLink({}, form)).error, /valid HTTPS site URL/);

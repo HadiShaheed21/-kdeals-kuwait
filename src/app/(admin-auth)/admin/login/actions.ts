@@ -210,12 +210,28 @@ export async function requestAdminMagicLink(
   formData: FormData
 ): Promise<MagicLinkRequestState> {
   const email = formData.get('email');
-  const redirectTo = adminMagicLinkRedirectUrl();
+  let redirectTo = adminMagicLinkRedirectUrl();
   const genericMessage = 'If this address is eligible, a sign-in link has been requested. Check your inbox and spam folder, and open the link in this browser.';
 
   if (!isValidEmail(email)) return { error: 'Enter a valid email address.' };
-  if (!redirectTo) return { error: 'Admin sign-in needs a valid HTTPS site URL in this deployment. Contact the site administrator.' };
   const origin = (await headers()).get('origin');
+  // Preview deployments have both a deployment hostname and a branch alias.
+  // Accept the request origin only when it exactly matches a Vercel-provided
+  // hostname; never construct an authentication callback from arbitrary input.
+  if (origin && process.env.VERCEL_ENV === 'preview') {
+    const trustedHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL];
+    for (const value of trustedHosts) {
+      const host = value?.trim();
+      if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) continue;
+      if (origin === `https://${host}`) {
+        const callback = new URL('/auth/callback', origin);
+        callback.searchParams.set('next', '/admin');
+        redirectTo = callback.toString();
+        break;
+      }
+    }
+  }
+  if (!redirectTo) return { error: 'Admin sign-in needs a valid HTTPS site URL in this deployment. Contact the site administrator.' };
   if (origin) {
     try {
       if (new URL(origin).origin !== new URL(redirectTo).origin) return { error: 'Admin sign-in is not configured for this site address. Contact the site administrator.' };
