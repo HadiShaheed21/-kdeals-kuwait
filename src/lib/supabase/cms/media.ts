@@ -10,7 +10,7 @@ const maximumSignedUrlSeconds = 300;
 function getServerSigningClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceRoleKey || url.includes('<') || serviceRoleKey.includes('<')) {
+  if (!url || !serviceRoleKey || /[<>]/.test(url) || /[<>]/.test(serviceRoleKey)) {
     throw new Error('Private media signing is not configured.');
   }
   return createServiceClient(url, serviceRoleKey, {

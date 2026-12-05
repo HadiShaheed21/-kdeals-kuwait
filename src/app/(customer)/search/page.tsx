@@ -139,6 +139,7 @@ export default function SearchPage() {
             {paginatedResults.map((product) => (
               <ProductCard
                 key={product.id}
+                productId={product.id}
                 image={product.image}
                 name={locale === 'ar' ? product.nameAr : product.nameEn}
                 nameAr={product.nameAr}

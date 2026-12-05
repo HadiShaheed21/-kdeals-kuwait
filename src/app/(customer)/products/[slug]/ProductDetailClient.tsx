@@ -19,11 +19,13 @@ type Product = NonNullable<ReturnType<typeof getProductBySlug>>;
 interface ProductDetailClientProps {
   product: Product;
   initialVariantId?: string;
+  variantAvailability: 'local' | 'available' | 'unavailable';
 }
 
 export default function ProductDetailClient({
   product,
   initialVariantId,
+  variantAvailability,
 }: ProductDetailClientProps) {
   const { t, locale } = useI18n();
   const store = useStorefrontData();
@@ -36,19 +38,33 @@ export default function ProductDetailClient({
   const [quantity, setQuantity] = useState(1);
 
   const allImages = managedProduct?.mediaIds?.length
-    ? managedProduct.mediaIds.map((mediaId) => mediaId.startsWith('/') || mediaId.startsWith('http') ? mediaId : mediaRef(mediaId))
-    : product.images ?? [displayProduct.image];
+    ? managedProduct.mediaIds.map((mediaId) =>
+        mediaId.startsWith('/') || mediaId.startsWith('http')
+          ? mediaId
+          : mediaRef(mediaId)
+      )
+    : managedProduct?.image
+      ? [managedProduct.image]
+      : product.images?.length
+        ? product.images
+        : [displayProduct.image];
   const images = allImages.length > 0 ? allImages : [displayProduct.image];
 
-  const [selectedImage, setSelectedImage] = useState(images[0]);
+  // Fall back to the latest CMS image when gallery data changes after hydration.
+  const [chosenImage, setSelectedImage] = useState<string | null>(null);
+  const selectedImage = chosenImage && images.includes(chosenImage)
+    ? chosenImage
+    : images[0];
 
   const [selectedVariantId, setSelectedVariantId] = useState(
     initialVariantId || ''
   );
 
-  const selectedVariant = displayProduct.variants?.find(
+  const availableVariants = displayProduct.variants?.filter((variant) => !('active' in variant) || variant.active) ?? [];
+  const selectedVariant = availableVariants.find(
     (variant) => variant.id === selectedVariantId
   );
+  const needsVariant = (displayProduct.variants?.length ?? 0) > 0 && !selectedVariant;
 
   const effectivePrice = selectedVariant
     ? displayProduct.price + selectedVariant.priceAdjustment
@@ -58,7 +74,8 @@ export default function ProductDetailClient({
     ? selectedVariant.stock
     : displayProduct.stock;
 
-  const isOutOfStock = unavailable || effectiveStock <= 0;
+  const noAvailableVariants = (displayProduct.variants?.length ?? 0) > 0 && !availableVariants.some((variant) => variant.stock > 0);
+  const isOutOfStock = unavailable || variantAvailability === 'unavailable' || noAvailableVariants || (selectedVariant ? effectiveStock <= 0 : availableVariants.length === 0 && effectiveStock <= 0);
   const isInWishlist = isIn(product.id);
 
   const displayOriginalPrice =
@@ -81,7 +98,7 @@ export default function ProductDetailClient({
   };
 
   const handleAddToCart = () => {
-    if (isOutOfStock) return;
+    if (isOutOfStock || needsVariant) return;
 
     add({
       productId: displayProduct.id,
@@ -146,147 +163,17 @@ export default function ProductDetailClient({
         {/* Product information */}
         <div className="flex flex-col gap-4 sm:gap-5">
           <div>
-            <h1 className="text-2xl font-extrabold leading-tight text-slate-900 lg:text-3xl">
-              {locale === 'ar' ? displayProduct.nameAr : displayProduct.nameEn}
-            </h1>
-
-            <p className="mt-1 text-sm text-slate-500 sm:mt-2">
-              {locale === 'ar' ? displayProduct.nameEn : displayProduct.nameAr}
-            </p>
+            <h1 className="text-2xl font-extrabold leading-tight text-slate-900 lg:text-3xl">{locale === 'ar' ? displayProduct.nameAr : displayProduct.nameEn}</h1>
+            <p className="mt-1 text-sm text-slate-500">{locale === 'ar' ? displayProduct.nameEn : displayProduct.nameAr}</p>
           </div>
-
-          {/* Price */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-2xl font-extrabold text-orange-600 sm:text-3xl">
-              {formatKwd(effectivePrice)}
-            </span>
-
-            {displayOriginalPrice && (
-              <span className="text-lg text-slate-400 line-through">
-                {displayOriginalPrice}
-              </span>
-            )}
-          </div>
-
-          {/* Description */}
-          {displayProduct.descriptionEn && (
-            <p className="text-slate-600 leading-relaxed">
-              {locale === 'ar' ? displayProduct.descriptionAr || displayProduct.descriptionEn : displayProduct.descriptionEn}
-            </p>
-          )}
-
+          <div className="flex flex-wrap items-center gap-3"><span className="text-2xl font-extrabold text-orange-600 sm:text-3xl">{formatKwd(effectivePrice, locale)}</span>{displayOriginalPrice && <span className="text-lg text-slate-400 line-through">{displayOriginalPrice}</span>}</div>
+          {(displayProduct.descriptionEn || displayProduct.descriptionAr) && <p className="leading-relaxed text-slate-600">{locale === 'ar' ? displayProduct.descriptionAr || displayProduct.descriptionEn : displayProduct.descriptionEn || displayProduct.descriptionAr}</p>}
           {managedProduct?.documents?.length ? <section><h3 className="font-semibold text-slate-900">Documents</h3><div className="mt-3 flex flex-wrap gap-2">{managedProduct.documents.map((document) => <ManagedDownload key={document.mediaId} mediaId={document.mediaId} label={document.label} />)}</div></section> : null}
-
-          {/* Variants */}
-          {displayProduct.variants && displayProduct.variants.length > 0 && (
-            <div>
-              <h3 className="font-semibold text-slate-900 mb-3">
-                Choose an option
-              </h3>
-
-              <div className="flex flex-wrap gap-2">
-                {displayProduct.variants.filter((variant) => 'active' in variant ? variant.active : true).map((variant, index) => (
-                  <button
-                    key={variant.id}
-                    type="button"
-                    onClick={() => handleVariantChange(variant.id)}
-                    aria-pressed={selectedVariantId === variant.id}
-                  className={`min-h-10 rounded-xl border px-4 py-2 text-sm font-medium ${
-                      selectedVariantId === variant.id
-                        ? 'border-orange-500 bg-orange-50 text-orange-700'
-                        : 'border-slate-200 hover:border-orange-400'
-                    }`}
-                  >
-                    Option {index + 1}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Stock */}
-          <div>
-            {isOutOfStock ? (
-              <span className="text-red-600 font-semibold">
-                Out of stock
-              </span>
-            ) : (
-              <span className="text-green-600 font-semibold">
-                In stock
-              </span>
-            )}
-          </div>
-
-          {/* Quantity */}
-          {!isOutOfStock && (
-            <div>
-              <h3 className="font-semibold text-slate-900 mb-3">
-                Quantity
-              </h3>
-
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleQuantityChange(-1)}
-                  disabled={quantity <= 1}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 disabled:opacity-40"
-                  aria-label="Decrease quantity"
-                >
-                  <Minus aria-hidden="true" className="h-4 w-4" />
-                </button>
-
-                <span className="w-10 text-center font-semibold">
-                  {quantity}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuantityChange(1)}
-                  disabled={quantity >= effectiveStock}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 disabled:opacity-40"
-                  aria-label="Increase quantity"
-                >
-                  <Plus aria-hidden="true" className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Actions */}
-          <div className="sticky bottom-3 z-10 flex flex-col gap-2 rounded-2xl border border-slate-100 bg-white/95 p-2 shadow-lg backdrop-blur sm:static sm:flex-row sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none">
-            <button
-              type="button"
-              onClick={handleAddToCart}
-              disabled={isOutOfStock}
-              className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 py-3 font-bold text-white hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <ShoppingCart aria-hidden="true" className="h-5 w-5" />
-              {isOutOfStock ? 'Out of Stock' : 'Add to Cart'}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleWishlistToggle}
-              aria-pressed={isInWishlist}
-              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 font-semibold hover:border-orange-500"
-            >
-              <Heart aria-hidden="true" className="h-5 w-5" fill={isInWishlist ? 'currentColor' : 'none'} />
-              {isInWishlist ? 'Saved' : 'Add to Wishlist'}
-            </button>
-          </div>
-
-          {/* Total */}
-          {!isOutOfStock && (
-            <div className="border-t border-slate-200 pt-4 flex justify-between">
-              <span className="font-semibold text-slate-700">
-                Total
-              </span>
-
-              <span className="font-extrabold text-xl text-slate-900">
-                {formatKwd(effectivePrice * quantity)}
-              </span>
-            </div>
-          )}
+          {availableVariants.length > 0 && <div><h3 className="mb-3 font-semibold text-slate-900">{locale === 'ar' ? 'اختر خياراً' : 'Choose an option'}</h3><div className="flex flex-wrap gap-2">{availableVariants.map((variant, index) => <button key={variant.id} type="button" onClick={() => handleVariantChange(variant.id)} aria-pressed={selectedVariantId === variant.id} disabled={variant.stock <= 0} className={`min-h-10 rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50 ${selectedVariantId === variant.id ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-slate-200 hover:border-orange-400'}`}>{Object.values(variant.attributes ?? {}).join(' / ') || `Option ${index + 1}`}</button>)}</div></div>}
+          <div className={isOutOfStock ? 'font-semibold text-red-700' : 'font-semibold text-green-700'}>{isOutOfStock ? (locale === 'ar' ? 'غير متوفر' : 'Out of stock') : (locale === 'ar' ? 'متوفر' : 'In stock')}</div>
+          {!isOutOfStock && <div><h3 className="mb-3 font-semibold text-slate-900">{locale === 'ar' ? 'الكمية' : 'Quantity'}</h3><div className="flex items-center gap-3"><button type="button" onClick={() => handleQuantityChange(-1)} disabled={quantity <= 1} className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 disabled:opacity-40" aria-label="Decrease quantity"><Minus className="h-4 w-4" /></button><span className="w-10 text-center font-semibold">{quantity}</span><button type="button" onClick={() => handleQuantityChange(1)} disabled={quantity >= effectiveStock} className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 disabled:opacity-40" aria-label="Increase quantity"><Plus className="h-4 w-4" /></button></div></div>}
+          <div className="sticky bottom-3 z-10 flex flex-col gap-2 rounded-2xl border border-slate-100 bg-white/95 p-2 shadow-lg sm:static sm:flex-row sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none"><button type="button" onClick={handleAddToCart} disabled={isOutOfStock || needsVariant} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 py-3 font-bold text-white hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"><ShoppingCart className="h-5 w-5" />{isOutOfStock ? (locale === 'ar' ? 'غير متوفر' : 'Out of Stock') : needsVariant ? (locale === 'ar' ? 'اختر خياراً' : 'Choose an option') : 'Add to Cart'}</button><button type="button" onClick={handleWishlistToggle} aria-pressed={isInWishlist} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 font-semibold hover:border-orange-500"><Heart className="h-5 w-5" fill={isInWishlist ? 'currentColor' : 'none'} />{isInWishlist ? 'Saved' : 'Add to Wishlist'}</button></div>
+          {!isOutOfStock && <div className="flex justify-between border-t border-slate-200 pt-4"><span className="font-semibold text-slate-700">Total</span><span className="text-xl font-extrabold text-slate-900">{formatKwd(effectivePrice * quantity, locale)}</span></div>}
         </div>
       </div>
     </div>
