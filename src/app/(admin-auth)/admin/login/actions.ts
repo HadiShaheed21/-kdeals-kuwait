@@ -2,18 +2,24 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 
 import { getAdminAuthorization } from '@/lib/supabase/admin-auth';
 import { getRecoveryAuthorization } from '@/lib/supabase/recovery-auth';
+
 import {
   RECOVERY_COOKIE,
   recoveryCookieOptions,
 } from '@/lib/supabase/recovery';
+
 import {
   createClient,
   SupabaseConfigurationError,
 } from '@/lib/supabase/server';
+
+// --------------------------------------------------
+// Types
+// --------------------------------------------------
 
 export interface LoginState {
   error?: string;
@@ -24,14 +30,25 @@ export interface RecoveryRequestState {
   message?: string;
 }
 
+export interface MagicLinkRequestState {
+  error?: string;
+  message?: string;
+}
+
 export interface ResetPasswordState {
   error?: string;
 }
 
+// --------------------------------------------------
+// Helpers
+// --------------------------------------------------
+
 function safeAdminDestination(
   value: FormDataEntryValue | null
 ): string {
-  if (typeof value !== 'string') return '/admin';
+  if (typeof value !== 'string') {
+    return '/admin';
+  }
 
   if (
     value.startsWith('/admin') &&
@@ -53,12 +70,25 @@ function isValidEmail(value: unknown): value is string {
   );
 }
 
+// --------------------------------------------------
+// Supabase callback URL
+// --------------------------------------------------
+
 function callbackRedirectUrl(
   destination: '/admin' | '/admin/reset-password'
 ): string | null {
-  const appUrl = process.env.NEXT_PUBLIC_SITE_URL;
+  const configuredUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  // Vercel's deployment hostname is trusted platform configuration, not a
+  // request header. Restrict fallback to Preview and an actual Vercel host.
+  const previewHost = process.env.VERCEL_ENV === 'preview' ? process.env.VERCEL_URL?.trim() : undefined;
+  const previewUrl = previewHost && /^[a-z0-9-]+\.vercel\.app$/i.test(previewHost)
+    ? `https://${previewHost}`
+    : undefined;
+  const appUrl = configuredUrl || previewUrl;
 
-  if (!appUrl) return null;
+  if (!appUrl) {
+    return null;
+  }
 
   try {
     const base = new URL(appUrl);
@@ -69,14 +99,17 @@ function callbackRedirectUrl(
 
     if (
       base.protocol !== 'https:' &&
-      !(process.env.NODE_ENV !== 'production' &&
+      !(
+        process.env.NODE_ENV !== 'production' &&
         isLocal &&
-        base.protocol === 'http:')
+        base.protocol === 'http:'
+      )
     ) {
       return null;
     }
 
     const url = new URL('/auth/callback', base);
+
     url.searchParams.set('next', destination);
 
     return url.toString();
@@ -93,8 +126,10 @@ function adminMagicLinkRedirectUrl(): string | null {
   return callbackRedirectUrl('/admin');
 }
 
-// Legacy password login retained for compatibility.
-// The public admin entry point uses passwordless authentication.
+// --------------------------------------------------
+// Legacy password login
+// --------------------------------------------------
+
 export async function signInAdmin(
   _previousState: LoginState,
   formData: FormData
@@ -102,7 +137,11 @@ export async function signInAdmin(
   const email = formData.get('email');
   const password = formData.get('password');
 
-  if (!isValidEmail(email) || typeof password !== 'string' || !password) {
+  if (
+    !isValidEmail(email) ||
+    typeof password !== 'string' ||
+    !password
+  ) {
     return {
       error: 'Enter your email address and password.',
     };
@@ -147,40 +186,89 @@ export async function signInAdmin(
   redirect(safeAdminDestination(formData.get('next')));
 }
 
+// --------------------------------------------------
+// Sign out
+// --------------------------------------------------
+
 export async function signOutAdmin(): Promise<void> {
   try {
     const supabase = await createClient();
+
     await supabase.auth.signOut();
   } finally {
     redirect('/admin/request-access');
   }
 }
 
-// Passwordless admin authentication.
+// --------------------------------------------------
+// Passwordless admin login
+// Includes development-only error logging
+// --------------------------------------------------
+
 export async function requestAdminMagicLink(
+  _previousState: MagicLinkRequestState,
   formData: FormData
-): Promise<void> {
+): Promise<MagicLinkRequestState> {
   const email = formData.get('email');
-  const redirectTo = adminMagicLinkRedirectUrl();
+  let redirectTo = adminMagicLinkRedirectUrl();
+  const genericMessage = 'If this address is eligible, a sign-in link has been requested. Check your inbox and spam folder, and open the link in this browser.';
 
-  if (isValidEmail(email) && redirectTo) {
+  if (!isValidEmail(email)) return { error: 'Enter a valid email address.' };
+  const origin = (await headers()).get('origin');
+  // Preview deployments have both a deployment hostname and a branch alias.
+  // Accept the request origin only when it exactly matches a Vercel-provided
+  // hostname; never construct an authentication callback from arbitrary input.
+  if (origin && process.env.VERCEL_ENV === 'preview') {
+    const trustedHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL];
+    for (const value of trustedHosts) {
+      const host = value?.trim();
+      if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) continue;
+      if (origin === `https://${host}`) {
+        const callback = new URL('/auth/callback', origin);
+        callback.searchParams.set('next', '/admin');
+        redirectTo = callback.toString();
+        break;
+      }
+    }
+  }
+  // Both K DEALS production hosts are explicitly configured in Supabase Auth.
+  // Only accept them when the configured site URL is itself one of those hosts.
+  if (origin && process.env.NODE_ENV === 'production' && process.env.VERCEL_ENV !== 'preview' && redirectTo) {
+    const productionOrigins = new Set(['https://www.kdealskuwait.com', 'https://kdealskuwait.com']);
+    if (productionOrigins.has(origin) && productionOrigins.has(new URL(redirectTo).origin)) {
+      const callback = new URL('/auth/callback', origin);
+      callback.searchParams.set('next', '/admin');
+      redirectTo = callback.toString();
+    }
+  }
+  if (!redirectTo) return { error: 'Admin sign-in needs a valid HTTPS site URL in this deployment. Contact the site administrator.' };
+  if (origin) {
     try {
-      const supabase = await createClient();
-
-      await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: {
-          emailRedirectTo: redirectTo,
-          shouldCreateUser: false,
-        },
-      });
+      if (new URL(origin).origin !== new URL(redirectTo).origin) return { error: 'Admin sign-in is not configured for this site address. Contact the site administrator.' };
     } catch {
-      // Do not reveal account existence.
+      return { error: 'Admin sign-in is not configured for this site address. Contact the site administrator.' };
     }
   }
 
-  redirect('/admin/request-access');
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.signInWithOtp({
+      email: email.trim(),
+      options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
+    });
+    if (error?.status === 429 || error?.code === 'over_email_send_rate_limit' || error?.code === 'over_request_rate_limit') return { error: 'Too many sign-in requests. Please wait before trying again.' };
+    if (error?.code === 'email_provider_disabled') return { error: 'Email sign-in is not configured. Contact the site administrator.' };
+    if (error && (!error.status || error.status >= 500)) return { error: 'Unable to request a sign-in link right now. Please try again later.' };
+    // Other responses may depend on whether an account exists. Do not reveal that.
+    return { message: genericMessage };
+  } catch {
+    return { error: 'Unable to request a sign-in link right now. Please try again later.' };
+  }
 }
+
+// --------------------------------------------------
+// Request password recovery
+// --------------------------------------------------
 
 export async function requestPasswordRecovery(
   _previousState: RecoveryRequestState,
@@ -189,7 +277,9 @@ export async function requestPasswordRecovery(
   const email = formData.get('email');
 
   if (!isValidEmail(email)) {
-    return { error: 'Enter a valid email address.' };
+    return {
+      error: 'Enter a valid email address.',
+    };
   }
 
   const redirectTo = recoveryRedirectUrl();
@@ -203,10 +293,10 @@ export async function requestPasswordRecovery(
   try {
     const supabase = await createClient();
 
-    const { error } = await supabase.auth.resetPasswordForEmail(
-      email.trim(),
-      { redirectTo }
-    );
+    const { error } =
+      await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo,
+      });
 
     if (error) {
       return {
@@ -231,6 +321,10 @@ export async function requestPasswordRecovery(
   }
 }
 
+// --------------------------------------------------
+// Reset administrator password
+// --------------------------------------------------
+
 export async function resetAdminPassword(
   _previousState: ResetPasswordState,
   formData: FormData
@@ -253,7 +347,8 @@ export async function resetAdminPassword(
     };
   }
 
-  const authorization = await getRecoveryAuthorization();
+  const authorization =
+    await getRecoveryAuthorization();
 
   if (authorization.status !== 'authorized') {
     return {
