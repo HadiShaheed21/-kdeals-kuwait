@@ -2,13 +2,15 @@
 'use client';
 
 import { useState } from 'react';
+import { Search } from 'lucide-react';
 import { useI18n } from '@/lib/i18n';
 import { ProductCard } from '@/ui/products/ProductCard';
 import { useStorefrontData } from '@/context/StorefrontDataContext';
 
 export default function ProductsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { products, categories } = useStorefrontData();
+  const catalogIsEmpty = !products.some((product) => product.active);
 
   const [category, setCategory] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
@@ -172,12 +174,14 @@ export default function ProductsPage() {
         </div>
       ) : (
         <div className="text-center py-16">
-          <div className="text-4xl mb-3">🔍</div>
+          <Search aria-hidden="true" className="mx-auto mb-3 h-10 w-10 text-slate-400" />
           <h2 className="text-xl font-bold text-slate-900 mb-2">
-            No products found
+            {locale === 'ar' ? 'لا توجد منتجات' : 'No products found'}
           </h2>
           <p className="text-slate-500">
-            Try changing your category or price filters.
+            {catalogIsEmpty
+              ? (locale === 'ar' ? 'ستظهر المنتجات هنا عند إضافتها.' : 'Products will appear here when they are added.')
+              : (locale === 'ar' ? 'حاول تغيير الفئة أو نطاق السعر.' : 'Try changing your category or price filters.')}
           </p>
           <button
             type="button"
@@ -189,7 +193,7 @@ export default function ProductsPage() {
             }}
             className="mt-4 text-orange-600 font-semibold hover:text-orange-700"
           >
-            Clear Filters
+            {locale === 'ar' ? 'مسح عوامل التصفية' : 'Clear Filters'}
           </button>
         </div>
       )}
