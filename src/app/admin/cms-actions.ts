@@ -41,6 +41,21 @@ export async function getRemoteCmsMode(): Promise<boolean> {
   return cmsTarget() !== null;
 }
 
+export async function initializeCleanCms(_previous: { message?: string; error?: string }, form: FormData): Promise<{ message?: string; error?: string }> {
+  try {
+    const target = cmsTarget();
+    if (!target || process.env.KDEALS_CMS_INITIALIZATION !== target) throw new Error('CMS initialization is disabled for this environment.');
+    if (form.get('confirmation') !== 'INITIALIZE') throw new Error('Type INITIALIZE to confirm.');
+    const client = await requireCmsOwner();
+    const { data, error } = await client.rpc('initialize_owner_clean_cms');
+    if (error || !data?.initialized) throw new Error('Initialization failed. Existing records were not overwritten; check database prerequisites and retry.');
+    revalidatePath('/');
+    return { message: 'Initialization completed. Existing records were preserved; no products or media were added.' };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Initialization failed.' };
+  }
+}
+
 export async function listRemoteMedia(kind: 'image' | 'document' = 'image') {
   const client = await requireCmsOwner(true);
   const { data, error } = await client.from('media_assets').select('id,kind,mime_type,original_filename,alt_text,storage_bucket,storage_path,created_at').eq('kind', kind).order('created_at', { ascending: false });

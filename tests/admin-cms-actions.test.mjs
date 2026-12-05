@@ -21,7 +21,7 @@ const query = (table) => ({
 const deps = {
   'next/cache': { revalidatePath() {} },
   '@/lib/supabase/admin-auth': { getAdminAuthorization: async () => authorized ? { status: 'authorized', role, userId: 'owner' } : { status: 'unauthorized' } },
-  '@/lib/supabase/server': { createClient: async () => ({ from: query, rpc: async (name, args) => { rpcCalls.push({ name, args }); return { data: rpcError ? null : 'remote-id', error: rpcError }; } }) },
+  '@/lib/supabase/server': { createClient: async () => ({ from: query, rpc: async (name, args) => { rpcCalls.push({ name, args }); return { data: rpcError ? null : name === 'initialize_owner_clean_cms' ? { initialized: true } : 'remote-id', error: rpcError }; } }) },
   '@/lib/supabase/cms/mappers': { toKwdNumeric: (value) => Number(value).toFixed(3) },
   '@/lib/supabase/cms/repository': {},
 };
@@ -95,4 +95,33 @@ test('production writes require an explicit release gate and an active owner', a
   delete process.env.KDEALS_PRODUCTION_CMS_RELEASE;
   process.env.KDEALS_ADMIN_REMOTE_WRITES = 'staging';
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://ncjtivoghlbbqlkfxrzs.supabase.co';
+});
+
+test('clean initialization requires a matching gate, confirmation and an active owner', async () => {
+  process.env.KDEALS_ADMIN_REMOTE_WRITES = 'staging';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://ncjtivoghlbbqlkfxrzs.supabase.co';
+  delete process.env.KDEALS_CMS_INITIALIZATION;
+  authorized = true; role = 'owner'; rpcCalls.length = 0; rpcError = null;
+  const form = new FormData(); form.set('confirmation', 'INITIALIZE');
+  assert.match((await actions.initializeCleanCms({}, form)).error, /disabled/);
+  process.env.KDEALS_CMS_INITIALIZATION = 'staging';
+  role = 'editor';
+  assert.match((await actions.initializeCleanCms({}, form)).error, /owner/);
+  role = 'owner'; authorized = false;
+  assert.match((await actions.initializeCleanCms({}, form)).error, /owner/);
+  authorized = true; form.set('confirmation', 'wrong');
+  assert.match((await actions.initializeCleanCms({}, form)).error, /INITIALIZE/);
+  assert.equal(rpcCalls.length, 0);
+  form.set('confirmation', 'INITIALIZE');
+  assert.match((await actions.initializeCleanCms({}, form)).message, /completed/);
+  assert.equal(rpcCalls.at(-1).name, 'initialize_owner_clean_cms');
+  rpcError = { code: '42501' };
+  assert.match((await actions.initializeCleanCms({}, form)).error, /failed/);
+  rpcError = null;
+  process.env.KDEALS_ADMIN_REMOTE_WRITES = 'production';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://lxqwlxnysrsryprqnbxq.supabase.co';
+  process.env.KDEALS_CMS_INITIALIZATION = 'production';
+  delete process.env.KDEALS_PRODUCTION_CMS_RELEASE;
+  assert.match((await actions.initializeCleanCms({}, form)).error, /disabled/);
+  delete process.env.KDEALS_CMS_INITIALIZATION;
 });
