@@ -49,11 +49,15 @@ export default async function ProductDetailPage({
   // Public RLS hides disabled variants, so an empty public list does not prove
   // that a product has no variants. Only inspect a publicly visible product.
   let variantAvailability: 'local' | 'available' | 'unavailable' = 'local';
+  let catalogIdentifier = slug;
   if (isSupabaseStorefrontEnabled()) {
     variantAvailability = 'unavailable';
     try {
       const snapshot = await readPublicCmsSnapshot();
       const product = snapshot.products.find((item) => item.slug === slug || item.id === slug || item.legacy_id === slug);
+      // The storefront model uses a legacy ID when one exists. Normalize a
+      // database UUID to that same identifier before resolving in the client.
+      if (product) catalogIdentifier = product.legacy_id || product.id;
       const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
       const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (product && url && key && !key.includes('<') && !key.includes('>')) {
@@ -70,7 +74,7 @@ export default async function ProductDetailPage({
 
   return (
     <CmsProductDetail
-      slug={slug}
+      slug={catalogIdentifier}
       initialVariantId={initialVariantId}
       variantAvailability={variantAvailability}
     />
