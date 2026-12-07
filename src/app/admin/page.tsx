@@ -17,22 +17,26 @@ const blankProduct = (categoryId: string): ProductDraft => ({ id: '', nameEn: ''
 export default function AdminPage() {
   const [view, setView] = useState<View>('overview'); const [store, setStore] = useState<AdminStoreData | null>(null); const [query, setQuery] = useState(''); const [draft, setDraft] = useState<ProductDraft | null>(null); const [editingId, setEditingId] = useState<string | null>(null); const [notice, setNotice] = useState('');
   const [mode, setMode] = useState<'loading' | 'local' | 'remote' | 'error'>('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     let mounted = true;
+    const timer = setTimeout(() => {
+      if (mounted) { mounted = false; setNotice('The CMS did not respond. Check the connection and try again.'); setMode('error'); }
+    }, 15000);
     void (async () => {
       try {
         const remote = await getRemoteCmsMode();
         const data = remote ? await loadRemoteAdminStore() : localAdminRepository.read();
-        if (mounted) { setStore(data); setMode(remote ? 'remote' : 'local'); }
+        if (mounted) { clearTimeout(timer); setStore(data); setMode(remote ? 'remote' : 'local'); }
       } catch (error) {
-        if (mounted) { setNotice(error instanceof Error ? error.message : 'Could not load the CMS.'); setMode('error'); }
+        if (mounted) { clearTimeout(timer); setNotice(error instanceof Error ? error.message : 'Could not load the CMS.'); setMode('error'); }
       }
     })();
-    return () => { mounted = false; };
-  }, []);
+    return () => { mounted = false; clearTimeout(timer); };
+  }, [loadAttempt]);
   const refreshRemote = async () => { setStore(await loadRemoteAdminStore()); };
   const update = (next: AdminStoreData, message = '') => { localAdminRepository.save(next); setStore(localAdminRepository.read()); setNotice(message); };
-  if (!store) return <main className="min-h-screen bg-slate-50 p-6 text-slate-700">{mode === 'error' ? `CMS unavailable: ${notice}` : 'Loading dashboard…'}</main>;
+  if (!store) return <main className="min-h-screen bg-slate-50 p-6 text-slate-700">{mode === 'error' ? <><p role="alert">CMS unavailable: {notice}</p><button type="button" onClick={() => { setMode('loading'); setNotice(''); setLoadAttempt((value) => value + 1); }} className="mt-4 rounded-lg bg-purple-700 px-4 py-2 font-semibold text-white">Retry</button></> : 'Loading dashboard…'}</main>;
   const active = store.products.filter((p) => p.active); const low = active.filter((p) => p.stock <= 5); const products = store.products.filter((p) => p.nameEn.toLowerCase().includes(query.toLowerCase()) || p.id.includes(query));
   const saveProduct = async () => {
     if (!draft) return;

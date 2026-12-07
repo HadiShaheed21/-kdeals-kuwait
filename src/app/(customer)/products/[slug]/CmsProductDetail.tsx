@@ -56,6 +56,8 @@ export default function CmsProductDetail({
           ?.filter((variant) => variant.active !== false)
           .map((variant) => ({
             id: variant.id,
+            nameEn: variant.nameEn,
+            nameAr: variant.nameAr,
             attributes: Object.fromEntries(
               Object.entries(variant.attributes ?? {}).map(
                 ([key, value]) => [key, String(value)]
