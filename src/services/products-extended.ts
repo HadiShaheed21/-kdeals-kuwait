@@ -23,6 +23,8 @@ export interface DemoProduct {
   badgeLabel?: string;
   variants?: {
     id: string;
+    nameEn?: string;
+    nameAr?: string;
     attributes: Record<string, string>;
     priceAdjustment: number;
     stock: number;

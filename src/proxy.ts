@@ -57,7 +57,9 @@ export async function proxy(request: NextRequest) {
       response.cookies.set(COOKIE_NAME, currentLocale, { path: '/' });
     } else {
       const url = request.nextUrl.clone();
-      url.pathname = pathname.replace(new RegExp(`^/${locale}(?=/|$)`), '') || '/';
+      // The unprefixed root itself redirects to /en. Rewriting a locale root
+      // there would therefore create a redirect loop on the internal request.
+      url.pathname = pathname.replace(new RegExp(`^/${locale}(?=/|$)`), '') || '/home';
       const requestHeaders = new Headers(request.headers);
       requestHeaders.set('x-kdeals-locale', locale);
       response = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
@@ -70,5 +72,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  // Rewritten storefront paths must not re-enter this proxy and be redirected
+  // back to their locale-prefixed URL. Admin/auth requests still refresh sessions.
+  matcher: ['/', '/en/:path*', '/ar/:path*', '/admin/:path*', '/auth/:path*'],
 };

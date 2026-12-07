@@ -134,6 +134,21 @@ export async function signInAdmin(
   _previousState: LoginState,
   formData: FormData
 ): Promise<LoginState> {
+  // Password sign-in is deliberately available only on the explicitly
+  // configured staging project. The magic-link flow remains unchanged.
+  if (process.env.KDEALS_ADMIN_REMOTE_WRITES !== 'staging' ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL !== 'https://ncjtivoghlbbqlkfxrzs.supabase.co') {
+    return { error: 'Password sign-in is unavailable.' };
+  }
+  try {
+    const site = new URL(process.env.NEXT_PUBLIC_SITE_URL || '');
+    const origin = (await headers()).get('origin');
+    if (site.protocol !== 'https:' || !origin || new URL(origin).origin !== site.origin) {
+      return { error: 'Admin sign-in is not configured for this site address.' };
+    }
+  } catch {
+    return { error: 'Admin sign-in is not configured for this site address.' };
+  }
   const email = formData.get('email');
   const password = formData.get('password');
 
@@ -157,7 +172,7 @@ export async function signInAdmin(
 
     if (error) {
       return {
-        error: 'Sign-in failed. Check your credentials.',
+        error: error.status === 429 ? 'Too many sign-in attempts. Please try again later.' : 'Sign-in failed. Check your credentials.',
       };
     }
 
@@ -256,7 +271,8 @@ export async function requestAdminMagicLink(
       email: email.trim(),
       options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
     });
-    if (error?.status === 429 || error?.code === 'over_email_send_rate_limit' || error?.code === 'over_request_rate_limit') return { error: 'Too many sign-in requests. Please wait before trying again.' };
+    if (error?.code === 'over_email_send_rate_limit') return { error: 'The email service is rate-limited. Contact the administrator to check email delivery settings.' };
+    if (error?.status === 429 || error?.code === 'over_request_rate_limit') return { error: 'Too many sign-in requests. Please wait before trying again.' };
     if (error?.code === 'email_provider_disabled') return { error: 'Email sign-in is not configured. Contact the site administrator.' };
     if (error && (!error.status || error.status >= 500)) return { error: 'Unable to request a sign-in link right now. Please try again later.' };
     // Other responses may depend on whether an account exists. Do not reveal that.

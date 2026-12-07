@@ -28,6 +28,7 @@ export interface CmsCategoryRow {
 }
 
 export interface CmsProductRow {
+  cms_revision?: number;
   id: CmsId;
   legacy_id: string | null;
   category_id: CmsId | null;

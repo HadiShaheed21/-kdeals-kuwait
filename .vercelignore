@@ -1,0 +1,11 @@
+# Keep local credentials, recovery artifacts, and generated build debris out
+# of CLI uploads. Configure preview variables in Vercel instead.
+.env*
+*.backup
+*.backup-*
+**/*.backup
+**/*.backup-*
+*cms-export*.json
+**/*cms-export*.json
+.next-app2-build-artifact-preserved
+supabase/.temp

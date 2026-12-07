@@ -47,13 +47,10 @@ export default async function CustomerLayout({
   let initialStore = createSeedStore();
   let storefrontSource: 'local' | 'supabase' = 'local';
   if (isSupabaseStorefrontEnabled()) {
-    try {
-      initialStore = mapCmsSnapshotToLocalShape(await readPublicCmsSnapshot());
-      storefrontSource = 'supabase';
-    } catch {
-      // Fail closed to the established local CMS rather than exposing a partial
-      // remote catalog or breaking customer navigation during a rollout.
-    }
+    // An unavailable remote catalog must never expose seeded or browser-local
+    // products as if they were published in the configured store.
+    initialStore = mapCmsSnapshotToLocalShape(await readPublicCmsSnapshot());
+    storefrontSource = 'supabase';
   }
 
   return (

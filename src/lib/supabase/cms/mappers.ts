@@ -2,6 +2,18 @@ import type { AdminCategory, AdminProduct, AdminStoreData, AdminVariant, Homepag
 import type { CmsAdminSnapshot, CmsProductTranslationRow, CmsPublicSnapshot, KwdNumeric } from './types';
 
 const fallbackImage = '/images/product-hub.svg';
+// Preserve the existing bundled category visuals until an admin supplies media.
+const categoryFallbackImages: Record<string, string> = {
+  mobiles: '/images/product-smartphone.svg',
+  laptops: '/images/product-laptop.svg',
+  gadgets: '/images/product-hub.svg',
+  bags: '/images/category-bag.svg',
+  smartwatches: '/images/product-watch.svg',
+  headphones: '/images/product-headphones.svg',
+  accessories: '/images/product-hub.svg',
+  gaming: '/images/product-gaming-mouse.svg',
+  'home-electronics': '/images/product-homehub.svg',
+};
 
 export function toKwdNumber(value: KwdNumeric | null): number {
   if (value === null) return 0;
@@ -47,7 +59,7 @@ export function mapCmsSnapshotToLocalShape(snapshot: CmsPublicSnapshot | CmsAdmi
     id: category.legacy_id || category.id,
     titleEn: category.title_en,
     titleAr: category.title_ar,
-    image: category.image_asset_id ? categoryMediaUrl(category.id, category.image_asset_id) : fallbackImage,
+    image: category.image_asset_id ? categoryMediaUrl(category.id, category.image_asset_id) : categoryFallbackImages[category.legacy_id || category.slug] || fallbackImage,
     descriptionEn: category.description_en,
     descriptionAr: category.description_ar,
     active: category.enabled,
@@ -83,6 +95,7 @@ export function mapCmsSnapshotToLocalShape(snapshot: CmsPublicSnapshot | CmsAdmi
       .map((document) => ({ mediaId: productMediaUrl(product.id, document.media_asset_id, true), label: document.label_en }));
     return {
       id: product.legacy_id || product.id,
+      remoteRevision: product.cms_revision,
       slug: product.slug,
       categoryId: product.category_id ? categoryIds.get(product.category_id) || product.category_id : '',
       nameEn: english?.name || product.slug,
