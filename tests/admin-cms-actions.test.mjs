@@ -35,6 +35,7 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://ncjtivoghlbbqlkfxrzs.supabase.co
 
 test('remote CMS mode is limited to the explicit staging project', async () => {
   assert.equal(await actions.getRemoteCmsMode(), true);
+  assert.equal(await actions.getProductionCmsRestrictions(), false);
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.invalid';
   assert.equal(await actions.getRemoteCmsMode(), false);
   await assert.rejects(actions.setRemoteProductVisibility('product', true, 0), /disabled/);
@@ -78,6 +79,7 @@ test('production writes require an explicit release gate and an active owner', a
   assert.equal(await actions.getRemoteCmsMode(), false);
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://lxqwlxnysrsryprqnbxq.supabase.co';
   assert.equal(await actions.getRemoteCmsMode(), true);
+  assert.equal(await actions.getProductionCmsRestrictions(), true);
   writes.length = 0; rpcCalls.length = 0; authorized = true; role = 'owner';
   delete process.env.KDEALS_PRODUCTION_CMS_RELEASE;
   await assert.rejects(actions.saveRemoteProduct({ price: 10, originalPrice: 10, variants: [] }), /disabled/);

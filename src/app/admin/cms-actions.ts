@@ -41,6 +41,10 @@ export async function getRemoteCmsMode(): Promise<boolean> {
   return cmsTarget() !== null;
 }
 
+export async function getProductionCmsRestrictions(): Promise<boolean> {
+  return cmsTarget() === 'production';
+}
+
 export async function initializeCleanCms(_previous: { message?: string; error?: string }, form: FormData): Promise<{ message?: string; error?: string }> {
   try {
     const target = cmsTarget();

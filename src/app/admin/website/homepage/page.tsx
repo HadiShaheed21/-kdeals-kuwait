@@ -10,8 +10,9 @@ import { saveRemoteHomepageProducts, saveRemoteHomepageSection } from '../../cms
 const labels: Record<HomepageSection['id'], string> = { categories: 'Shop by Category', 'flash-sale': 'Flash Sale', 'best-sellers': 'Best Sellers', trending: 'Trending Products', 'new-arrivals': 'New Arrivals', electronics: 'Featured Electronics', promotions: 'Promotional banners' };
 const themes = ['default', 'purple', 'orange', 'yellow'] as const;
 export default function HomepageManagementPage() {
-  const { store, mode, error: loadError, refresh } = useAdminWebsiteStore(); const [draft, setDraft] = useState<HomepageSection[] | null>(null); const [notice, setNotice] = useState(''); const [preview, setPreview] = useState(false);
+  const { store, mode, error: loadError, refresh, productionRestricted } = useAdminWebsiteStore(); const [draft, setDraft] = useState<HomepageSection[] | null>(null); const [notice, setNotice] = useState(''); const [preview, setPreview] = useState(false);
   if (!store) return <main className="min-h-screen bg-slate-50 p-6">{mode === 'error' ? `CMS unavailable: ${loadError}` : 'Loading…'}</main>;
+  if (productionRestricted) return <main className="mx-auto max-w-3xl p-6"><Link href="/admin" className="text-purple-700 underline">← Admin dashboard</Link><h1 className="mt-5 text-2xl font-bold">Homepage sections</h1><p className="mt-4 rounded-xl bg-amber-50 p-4 text-amber-900">Homepage editing is temporarily unavailable in production. The current homepage remains active.</p></main>;
   const sections = [...(draft || store.homepageSections)].sort((a, b) => a.displayOrder - b.displayOrder);
   const update = (id: HomepageSection['id'], patch: Partial<HomepageSection>) => setDraft(sections.map((section) => section.id === id ? { ...section, ...patch } : section));
   const move = (index: number, delta: number) => { const next = [...sections]; [next[index], next[index + delta]] = [next[index + delta], next[index]]; setDraft(next.map((section, displayOrder) => ({ ...section, displayOrder }))); };
