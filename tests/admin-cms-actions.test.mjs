@@ -70,6 +70,10 @@ test('product saving calls the renamed transaction RPC and reports revision conf
   assert.equal(rpcCalls[0].args.p_product.remoteRevision, 4);
   rpcError = { code: '40001' };
   await assert.rejects(actions.saveRemoteProduct(product), /changed since it was opened/);
+  rpcError = { code: 'P0001', message: 'Product has changed; reload before saving' };
+  await assert.rejects(actions.saveRemoteProduct(product), /changed since it was opened/);
+  rpcError = { code: 'P0001', message: 'Unrelated failure' };
+  await assert.rejects(actions.saveRemoteProduct(product), /atomic save service/);
   rpcError = null;
 });
 

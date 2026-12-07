@@ -114,7 +114,7 @@ export async function saveRemoteProduct(product: AdminProduct): Promise<void> {
   }
   const { data, error } = await client.rpc('save_owner_product_transactional', { p_product: { ...product, variants: product.variants ?? [] } });
   if (error || !data) {
-    if (error?.code === '40001') throw new Error('This product changed since it was opened. Refresh and review your changes before saving.');
+    if (error?.code === '40001' || (error?.code === 'P0001' && /^(Product has changed; reload before saving|Product no longer exists; reload before saving|Product changed during save; reload)$/.test(error.message))) throw new Error('This product changed since it was opened. Refresh and review your changes before saving.');
     if (error?.code === '42501') throw new Error('An active owner session is required to save this product.');
     if (error?.code === '22023' || error?.code === '23514' || error?.code === '23502' || error?.code === '22P02') throw new Error('The product was not saved. Check its category, bilingual names, prices, stock and variants.');
     if (error?.code === '23505') throw new Error('The product was not saved. Its slug, SKU or a variant SKU is already in use.');
