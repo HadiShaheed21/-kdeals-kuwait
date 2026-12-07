@@ -65,7 +65,7 @@ export default function ProductsPage() {
     <div className="container py-8">
       <div className="mb-6">
         <h1 className="text-2xl lg:text-3xl font-extrabold text-slate-900">
-          {t('products.products')}
+          {locale === 'ar' ? 'استكشف جميع العروض' : 'Explore All Deals'}
         </h1>
       </div>
 
@@ -82,11 +82,11 @@ export default function ProductsPage() {
               value={category}
               onChange={(event) => setCategory(event.target.value)}
             >
-              <option value="all">All Categories</option>
+              <option value="all">{locale === 'ar' ? 'جميع الفئات' : 'All Categories'}</option>
 
               {categories.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.titleEn}
+                  {locale === 'ar' ? item.titleAr : item.titleEn}
                 </option>
               ))}
             </select>
@@ -116,30 +116,34 @@ export default function ProductsPage() {
             </select>
           </div>
 
-          <div className="flex items-end gap-2">
+          <div className="flex min-w-0 items-end gap-2">
+            <label className="min-w-0 flex-1 text-sm font-medium text-slate-700">
+              {locale === 'ar' ? 'الحد الأدنى (د.ك)' : 'Minimum (KWD)'}
             <input
               type="number"
               min="0"
               placeholder="Min"
-              aria-label="Minimum price"
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
+              className="mt-1 w-full min-w-0 px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
               value={minPrice}
               onChange={(event) =>
                 setMinPrice(Math.max(0, Number(event.target.value)))
               }
             />
+            </label>
 
+            <label className="min-w-0 flex-1 text-sm font-medium text-slate-700">
+              {locale === 'ar' ? 'الحد الأقصى (د.ك)' : 'Maximum (KWD)'}
             <input
               type="number"
               min="0"
               placeholder="Max"
-              aria-label="Maximum price"
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
+              className="mt-1 w-full min-w-0 px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
               value={maxPrice}
               onChange={(event) =>
                 setMaxPrice(Math.max(0, Number(event.target.value)))
               }
             />
+            </label>
           </div>
         </div>
       </div>
@@ -154,7 +158,7 @@ export default function ProductsPage() {
 
       {/* Product grid */}
       {filteredProducts.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
           {filteredProducts.map((product) => (
             <ProductCard
               key={product.id}

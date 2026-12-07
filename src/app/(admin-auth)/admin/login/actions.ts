@@ -256,7 +256,8 @@ export async function requestAdminMagicLink(
       email: email.trim(),
       options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
     });
-    if (error?.status === 429 || error?.code === 'over_email_send_rate_limit' || error?.code === 'over_request_rate_limit') return { error: 'Too many sign-in requests. Please wait before trying again.' };
+    if (error?.code === 'over_email_send_rate_limit') return { error: 'The email service is rate-limited. Contact the administrator to check email delivery settings.' };
+    if (error?.status === 429 || error?.code === 'over_request_rate_limit') return { error: 'Too many sign-in requests. Please wait before trying again.' };
     if (error?.code === 'email_provider_disabled') return { error: 'Email sign-in is not configured. Contact the site administrator.' };
     if (error && (!error.status || error.status >= 500)) return { error: 'Unable to request a sign-in link right now. Please try again later.' };
     // Other responses may depend on whether an account exists. Do not reveal that.

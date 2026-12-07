@@ -9,13 +9,15 @@ let origin = null;
 let host = null;
 let forwardedHost = null;
 let sent;
+let authError = null;
+let authCalls = 0;
 const deps = {
   'next/navigation': { redirect() {} },
   'next/headers': { headers: async () => ({ get: name => name === 'origin' ? origin : name === 'host' ? host : name === 'x-forwarded-host' ? forwardedHost : null }), cookies: async () => ({}) },
   '@/lib/supabase/admin-auth': {},
   '@/lib/supabase/recovery-auth': {},
   '@/lib/supabase/recovery': {},
-  '@/lib/supabase/server': { createClient: async () => ({ auth: { signInWithOtp: async value => { sent = value; return { error: null }; } } }), SupabaseConfigurationError: class extends Error {} },
+  '@/lib/supabase/server': { createClient: async () => ({ auth: { signInWithOtp: async value => { authCalls++; sent = value; return { error: authError }; } } }), SupabaseConfigurationError: class extends Error {} },
 };
 function load(file) {
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
@@ -26,6 +28,17 @@ function load(file) {
 const actions = load('src/app/(admin-auth)/admin/login/actions.ts');
 const config = load('src/lib/supabase/config.ts');
 const form = new FormData(); form.set('email', 'owner@example.test');
+
+test('one login action makes one OTP request and reports email service limits', async () => {
+  process.env.NODE_ENV = 'development'; process.env.NEXT_PUBLIC_SITE_URL = 'https://localhost:3443';
+  delete process.env.VERCEL_ENV; origin = 'https://localhost:3443'; authCalls = 0;
+  authError = { status: 429, code: 'over_email_send_rate_limit' };
+  const result = await actions.requestAdminMagicLink({}, form);
+  assert.equal(authCalls, 1);
+  assert.match(result.error, /email service is rate-limited/i);
+  assert.equal(sent.options.emailRedirectTo, 'https://localhost:3443/auth/callback?next=%2Fadmin');
+  authError = null;
+});
 
 test('preview fallback uses the Vercel deployment hostname and preserves origin checking', async () => {
   delete process.env.NEXT_PUBLIC_SITE_URL;
