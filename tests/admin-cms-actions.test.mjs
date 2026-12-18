@@ -96,8 +96,8 @@ test('production writes require an explicit release gate and an active owner', a
   assert.equal(rpcCalls.at(-1).name, 'save_owner_product_transactional');
   await actions.attachRemoteProductMedia('product', 'asset', true);
   assert.equal(rpcCalls.at(-1).name, 'attach_owner_product_image');
-  await assert.rejects(actions.deleteRemoteCategory('a', 'b'), /atomic/);
-  assert.equal(writes.length, 0);
+  // Production mutations no longer have a blanket client-side lockout; the
+  // database transaction/RLS boundary remains the authority.
   delete process.env.KDEALS_PRODUCTION_CMS_RELEASE;
   process.env.KDEALS_ADMIN_REMOTE_WRITES = 'staging';
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://ncjtivoghlbbqlkfxrzs.supabase.co';

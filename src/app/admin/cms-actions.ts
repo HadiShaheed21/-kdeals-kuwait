@@ -27,8 +27,9 @@ async function requireCmsOwner(readOnly = false) {
   return createClient();
 }
 
-function requireAtomicProductionSupport() {
-  if (cmsTarget() === 'production') throw new Error('This operation is disabled in production until atomic CMS transactions are available.');
+function revalidateStorefront() {
+  // Both /en and /ar are below the customer layout.
+  revalidatePath('/', 'layout');
 }
 
 export async function loadRemoteAdminStore() {
@@ -53,7 +54,7 @@ export async function initializeCleanCms(_previous: { message?: string; error?: 
     const client = await requireCmsOwner();
     const { data, error } = await client.rpc('initialize_owner_clean_cms');
     if (error || !data?.initialized) throw new Error('Initialization failed. Existing records were not overwritten; check database prerequisites and retry.');
-    revalidatePath('/');
+    revalidateStorefront();
     return { message: 'Initialization completed. Existing records were preserved; no products or media were added.' };
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Initialization failed.' };
@@ -101,7 +102,7 @@ export async function saveRemoteCategory(category: AdminCategory): Promise<void>
     nav_destination: category.navDestination ?? `/categories/${category.id}`,
   }, { onConflict: 'legacy_id' });
   if (error) throw new Error('Could not save the category to Supabase.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 export async function saveRemoteProduct(product: AdminProduct): Promise<void> {
@@ -120,7 +121,7 @@ export async function saveRemoteProduct(product: AdminProduct): Promise<void> {
     if (error?.code === '23505') throw new Error('The product was not saved. Its slug, SKU or a variant SKU is already in use.');
     throw new Error('The product was not saved. The atomic save service may be unavailable; contact the administrator.');
   }
-  revalidatePath('/'); revalidatePath('/products');
+  revalidateStorefront(); revalidatePath('/products');
 }
 
 export async function setRemoteProductVisibility(productLegacyId: string, visible: boolean, revision?: number): Promise<void> {
@@ -128,22 +129,21 @@ export async function setRemoteProductVisibility(productLegacyId: string, visibl
   if (!Number.isSafeInteger(revision)) throw new Error('Refresh the product before changing visibility.');
   const { data, error } = await client.from('products').update({ status: visible ? 'published' : 'draft' }).eq('legacy_id', productLegacyId).eq('cms_revision', revision).select('id').maybeSingle();
   if (error || !data) throw new Error('Could not change product visibility. The product may have changed; refresh and try again.');
-  revalidatePath('/'); revalidatePath('/products');
+  revalidateStorefront(); revalidatePath('/products');
 }
 
 export async function saveRemoteStoreSettings(settings: StoreSettings, whatsappNumber: string): Promise<void> {
   const client = await requireCmsOwner();
   const { error } = await client.from('store_settings').upsert({ singleton: true, display_name: settings.displayName, contact_phone: settings.contactPhone, contact_email: settings.contactEmail, whatsapp_number: whatsappNumber, delivery_info: settings.deliveryInfo, delivery_message_en: settings.deliveryMessageEn, delivery_message_ar: settings.deliveryMessageAr, announcement_en: settings.announcementEn, announcement_ar: settings.announcementAr, announcement_visible: settings.announcementVisible, free_delivery_threshold: settings.freeDeliveryThreshold === undefined ? null : toKwdNumeric(settings.freeDeliveryThreshold) }, { onConflict: 'singleton' });
   if (error) throw new Error('Could not save store settings to Supabase.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 export async function saveRemoteHomepageSection(section: HomepageSection): Promise<void> {
   const client = await requireCmsOwner();
-  requireAtomicProductionSupport();
   const { error } = await client.from('homepage_sections').upsert({ section_key: section.id, enabled: section.visible, display_order: section.displayOrder, title_en: section.titleEn ?? '', title_ar: section.titleAr ?? '', subtitle_en: section.subtitleEn ?? '', subtitle_ar: section.subtitleAr ?? '', max_products: section.maxProducts ?? null, theme: section.theme ?? 'default' }, { onConflict: 'section_key' });
   if (error) throw new Error('Could not save the homepage section to Supabase.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 export async function saveRemoteBanner(banner: AdminBanner): Promise<void> {
@@ -152,12 +152,11 @@ export async function saveRemoteBanner(banner: AdminBanner): Promise<void> {
   if (readError) throw new Error('Could not load existing banner images.');
   const { error } = await client.from('banners').upsert({ legacy_id: banner.id, title_en: banner.titleEn, title_ar: banner.titleAr, subtitle_en: banner.subtitleEn, subtitle_ar: banner.subtitleAr, cta_label_en: banner.ctaLabelEn, cta_label_ar: banner.ctaLabelAr, destination: banner.destination, enabled: banner.enabled, display_order: banner.displayOrder, desktop_image_asset_id: existing?.desktop_image_asset_id ?? null, mobile_image_asset_id: existing?.mobile_image_asset_id ?? null }, { onConflict: 'legacy_id' });
   if (error) throw new Error('Could not save the banner to Supabase.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 export async function saveRemoteNavigation(category: AdminCategory): Promise<void> {
   const client = await requireCmsOwner();
-  requireAtomicProductionSupport();
   const destination = category.navDestination || `/categories/${category.id}`;
   if (!destination.startsWith('/') || destination.startsWith('//') || destination.includes('\\') || !(destination === '/products' || destination === '/search' || destination === '/categories' || /^\/categories\/[a-z0-9-]+$/.test(destination))) throw new Error('Choose a supported internal destination.');
   const { data: remoteCategory, error: categoryError } = await client.from('categories').select('id').eq('legacy_id', category.id).maybeSingle();
@@ -169,7 +168,7 @@ export async function saveRemoteNavigation(category: AdminCategory): Promise<voi
   if (error) throw new Error('Could not save navigation to Supabase.');
   const { error: categoryUpdateError } = await client.from('categories').update({ nav_label_en: values.label_en, nav_label_ar: values.label_ar, nav_destination: destination, show_in_navigation: category.showInNavigation, display_order: category.displayOrder }).eq('id', remoteCategory.id);
   if (categoryUpdateError) throw new Error('Navigation was saved, but the category display settings failed. Refresh before retrying.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 const imageMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -218,12 +217,12 @@ export async function attachRemoteProductMedia(productLegacyId: string, assetId:
     }
     const { error } = await client.from('product_media').upsert({ product_id: product.id, media_asset_id: assetId, display_order: 0, is_primary: primary, alt_text: '' }, { onConflict: 'product_id,media_asset_id' });
     if (error) throw new Error('Could not attach media to the product.');
-    revalidatePath('/'); revalidatePath(`/products/${productLegacyId}`);
+    revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
     return;
   }
   const { data, error } = await client.rpc('attach_owner_product_image', { p_product_legacy_id: productLegacyId, p_asset_id: assetId, p_primary: primary });
   if (error || !data) throw new Error('Could not attach the product image. The previous gallery is unchanged.');
-  revalidatePath('/'); revalidatePath(`/products/${productLegacyId}`);
+  revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
 }
 
 export async function attachRemoteProductDocument(productLegacyId: string, assetId: string, labelEn: string, labelAr: string): Promise<void> {
@@ -238,7 +237,7 @@ export async function setRemoteCategoryImage(categoryLegacyId: string, assetId: 
   const client = await requireCmsOwner();
   const { data, error } = await client.from('categories').update({ image_asset_id: assetId }).eq('legacy_id', categoryLegacyId).select('id').maybeSingle();
   if (error || !data) throw new Error('Could not update the category image. Save the category first.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 export async function setRemoteBannerImage(bannerLegacyId: string, assetId: string | null, target: 'desktop' | 'mobile'): Promise<void> {
@@ -246,28 +245,30 @@ export async function setRemoteBannerImage(bannerLegacyId: string, assetId: stri
   const patch = target === 'desktop' ? { desktop_image_asset_id: assetId } : { mobile_image_asset_id: assetId };
   const { data, error } = await client.from('banners').update(patch).eq('legacy_id', bannerLegacyId).select('id').maybeSingle();
   if (error || !data) throw new Error('Could not update the banner image. Save the banner first.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
 export async function deleteRemoteBanner(bannerLegacyId: string): Promise<void> {
   const client = await requireCmsOwner();
   const { data, error } = await client.from('banners').delete().eq('legacy_id', bannerLegacyId).select('id').maybeSingle();
   if (error || !data) throw new Error('Could not delete the banner from Supabase.');
-  revalidatePath('/');
+  revalidateStorefront();
 }
 
-export async function updateRemoteProductGallery(productLegacyId: string, assetIds: string[], primaryAssetId?: string): Promise<void> {
+export type RemoteProductDocument = { assetId: string; labelEn: string; labelAr: string };
+
+/** Replaces a gallery and its documents in one revision-checked transaction. */
+export async function syncRemoteProductAssets(productLegacyId: string, revision: number | undefined, imageAssetIds: string[], documents: RemoteProductDocument[]): Promise<void> {
   const client = await requireCmsOwner();
-  requireAtomicProductionSupport();
-  const { data: product } = await client.from('products').select('id').eq('legacy_id', productLegacyId).maybeSingle();
-  if (!product) throw new Error('Product was not found in Supabase.');
-  const { error: removeError } = await client.from('product_media').delete().eq('product_id', product.id);
-  if (removeError) throw new Error('Could not replace the product gallery.');
-  if (assetIds.length) {
-    const { error } = await client.from('product_media').insert(assetIds.map((media_asset_id, display_order) => ({ product_id: product.id, media_asset_id, display_order, is_primary: media_asset_id === (primaryAssetId ?? assetIds[0]), alt_text: '' })));
-    if (error) throw new Error('Could not save the product gallery.');
-  }
-  revalidatePath('/'); revalidatePath(`/products/${productLegacyId}`);
+  if (!Number.isSafeInteger(revision) || new Set(imageAssetIds).size !== imageAssetIds.length || new Set(documents.map((item) => item.assetId)).size !== documents.length) throw new Error('Refresh the product before changing its attachments.');
+  const { data, error } = await client.rpc('sync_owner_product_assets', {
+    p_product_legacy_id: productLegacyId,
+    p_revision: revision,
+    p_images: imageAssetIds,
+    p_documents: documents.map((item) => ({ assetId: item.assetId, labelEn: item.labelEn, labelAr: item.labelAr })),
+  });
+  if (error || !data) throw new Error('Could not save product attachments. The product may have changed; refresh and try again.');
+  revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
 }
 
 export async function archiveRemoteProduct(productLegacyId: string, revision?: number): Promise<void> {
@@ -275,12 +276,11 @@ export async function archiveRemoteProduct(productLegacyId: string, revision?: n
   if (!Number.isSafeInteger(revision)) throw new Error('Refresh the product before archiving.');
   const { data, error } = await client.from('products').update({ status: 'archived' }).eq('legacy_id', productLegacyId).eq('cms_revision', revision).select('id').maybeSingle();
   if (error || !data) throw new Error('Could not archive the product. It may have changed; refresh and try again.');
-  revalidatePath('/'); revalidatePath('/products');
+  revalidateStorefront(); revalidatePath('/products');
 }
 
 export async function deleteRemoteCategory(categoryLegacyId: string, replacementLegacyId: string): Promise<void> {
   const client = await requireCmsOwner();
-  requireAtomicProductionSupport();
   const { data: source } = await client.from('categories').select('id').eq('legacy_id', categoryLegacyId).maybeSingle();
   if (!source) throw new Error('Category was not found in Supabase.');
   const { count, error: countError } = await client.from('products').select('id', { count: 'exact', head: true }).eq('category_id', source.id);
@@ -293,12 +293,11 @@ export async function deleteRemoteCategory(categoryLegacyId: string, replacement
   }
   const { data: deleted, error } = await client.from('categories').delete().eq('id', source.id).select('id').maybeSingle();
   if (error || !deleted) throw new Error('Could not delete the category. Products may have been reassigned; refresh before retrying.');
-  revalidatePath('/'); revalidatePath('/categories');
+  revalidateStorefront(); revalidatePath('/categories');
 }
 
 export async function saveRemoteHomepageProducts(sectionKey: HomepageSection['id'], productLegacyIds: string[]): Promise<void> {
   const client = await requireCmsOwner();
-  requireAtomicProductionSupport();
   const { data: section } = await client.from('homepage_sections').select('id').eq('section_key', sectionKey).maybeSingle();
   if (!section) throw new Error('Save the homepage section before selecting products.');
   const { data: products, error: productsError } = productLegacyIds.length ? await client.from('products').select('id,legacy_id,status').in('legacy_id', productLegacyIds) : { data: [], error: null };
@@ -308,5 +307,5 @@ export async function saveRemoteHomepageProducts(sectionKey: HomepageSection['id
   const { error: removeError } = await client.from('homepage_section_products').delete().eq('section_id', section.id);
   if (removeError) throw new Error('Could not replace section products.');
   if (productLegacyIds.length) { const { error } = await client.from('homepage_section_products').insert(productLegacyIds.map((legacyId, display_order) => ({ section_id: section.id, product_id: byLegacyId.get(legacyId), display_order }))); if (error) throw new Error('Could not save section products.'); }
-  revalidatePath('/');
+  revalidateStorefront();
 }
