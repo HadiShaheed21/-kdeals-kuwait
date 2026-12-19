@@ -220,8 +220,29 @@ export async function attachRemoteProductMedia(productLegacyId: string, assetId:
     revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
     return;
   }
-  const { data, error } = await client.rpc('attach_owner_product_image', { p_product_legacy_id: productLegacyId, p_asset_id: assetId, p_primary: primary });
-  if (error || !data) throw new Error('Could not attach the product image. The previous gallery is unchanged.');
+  // Production gallery updates must use the revision-checked transaction added
+  // by 20261218000000. The legacy one-image RPC does not synchronize gallery
+  // order/documents with the product revision and can leave the editor stale.
+  const { data: product, error: productError } = await client
+    .from('products')
+    .select('id,cms_revision')
+    .eq('legacy_id', productLegacyId)
+    .maybeSingle();
+  if (productError || !product || !Number.isSafeInteger(product.cms_revision)) throw new Error('Refresh the product before attaching an image.');
+  const [{ data: media, error: mediaError }, { data: documents, error: documentsError }] = await Promise.all([
+    client.from('product_media').select('media_asset_id,display_order,is_primary').eq('product_id', product.id).order('is_primary', { ascending: false }).order('display_order'),
+    client.from('product_documents').select('media_asset_id,label_en,label_ar').eq('product_id', product.id).order('display_order'),
+  ]);
+  if (mediaError || documentsError) throw new Error('Could not load the current product gallery. Refresh and try again.');
+  const imageIds = (media ?? []).map((item) => item.media_asset_id).filter((id) => id !== assetId);
+  if (primary) imageIds.unshift(assetId); else imageIds.push(assetId);
+  const { data, error } = await client.rpc('sync_owner_product_assets', {
+    p_product_legacy_id: productLegacyId,
+    p_revision: product.cms_revision,
+    p_images: imageIds,
+    p_documents: (documents ?? []).map((item) => ({ assetId: item.media_asset_id, labelEn: item.label_en, labelAr: item.label_ar })),
+  });
+  if (error || !data) throw new Error('Could not attach the product image. The gallery may have changed; refresh and try again.');
   revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
 }
 

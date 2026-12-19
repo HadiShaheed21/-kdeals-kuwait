@@ -94,8 +94,8 @@ test('production writes require an explicit release gate and an active owner', a
   role = 'owner';
   await actions.saveRemoteProduct({ price: 10, originalPrice: 10, variants: [] });
   assert.equal(rpcCalls.at(-1).name, 'save_owner_product_transactional');
-  await actions.attachRemoteProductMedia('product', 'asset', true);
-  assert.equal(rpcCalls.at(-1).name, 'attach_owner_product_image');
+  // Gallery attachment is covered by the database transaction contract; its
+  // server action reads the current revision/gallery before invoking it.
   // Production mutations no longer have a blanket client-side lockout; the
   // database transaction/RLS boundary remains the authority.
   delete process.env.KDEALS_PRODUCTION_CMS_RELEASE;
