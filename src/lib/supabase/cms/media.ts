@@ -118,7 +118,17 @@ async function signVerifiedAsset(
 ): Promise<SignedMediaUrl> {
   const signer = getServerSigningClient();
   const { data: asset, error: assetError } = await signer.from('media_assets').select('*').eq('id', assetId).maybeSingle();
-  if (assetError || !asset) throw new Error('Media asset was not found.');
+  if (assetError) {
+    // Keep the client response opaque, while preserving the Supabase error
+    // class for server-side diagnosis. No key, URL, or Storage path is logged.
+    console.error('Private media asset lookup failed', {
+      assetId,
+      code: assetError.code,
+      status: assetError.code === '42501' ? 'authorization' : 'query-error',
+    });
+    throw new Error('Media asset lookup failed.');
+  }
+  if (!asset) throw new Error('Media asset was not found.');
   const media = asset as CmsMediaAssetRow;
   if (media.kind !== expectedKind) throw new Error('Media type does not match the requested delivery method.');
   if (!allowedBuckets.includes(media.storage_bucket)) throw new Error('Media is stored in an invalid bucket for this delivery method.');
