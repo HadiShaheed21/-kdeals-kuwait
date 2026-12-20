@@ -3,6 +3,7 @@ import 'server-only';
 import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { connection } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { getAdminAuthorization } from '@/lib/supabase/admin-auth';
 import type { CmsMediaAssetRow, SignedMediaUrl } from './types';
 
 const maximumSignedUrlSeconds = 300;
@@ -42,18 +43,37 @@ async function readPublishedProductAsset(productId: string, assetId: string, doc
 }
 
 /**
+ * Admin previews may include a draft product while it is being edited. Keep
+ * that exception server-side and owner-only; public delivery still goes
+ * through the published-product check above.
+ */
+async function readOwnerProductAsset(productId: string, assetId: string, document: boolean): Promise<void> {
+  const authorization = await getAdminAuthorization();
+  if (authorization.status !== 'authorized' || authorization.role !== 'owner') throw new Error('Product media is not available.');
+  const client = await createClient();
+  const { data: product, error: productError } = await client.from('products').select('id').eq('id', productId).maybeSingle();
+  if (productError || !product) throw new Error('Product media is not available.');
+  const relationship = document
+    ? await client.from('product_documents').select('media_asset_id').eq('product_id', productId).eq('media_asset_id', assetId).maybeSingle()
+    : await client.from('product_media').select('media_asset_id').eq('product_id', productId).eq('media_asset_id', assetId).maybeSingle();
+  if (relationship.error || !relationship.data) throw new Error('Product media is not available.');
+}
+
+/**
  * Signs an image only after the caller's public RLS view proves the product and
  * media relationship are published. The service-role key stays server-only and
  * is never returned; only a short-lived object URL is returned to the caller.
  */
 export async function signPublishedProductImage(productId: string, assetId: string, expiresInSeconds = 120): Promise<SignedMediaUrl> {
-  await readPublishedProductAsset(productId, assetId, false);
+  try { await readPublishedProductAsset(productId, assetId, false); }
+  catch { await readOwnerProductAsset(productId, assetId, false); }
   return signVerifiedAsset(assetId, 'image', ['product-images'], expiresInSeconds);
 }
 
 /** Equivalent published-content guard for product PDF documents. */
 export async function signPublishedProductDocument(productId: string, assetId: string, expiresInSeconds = 120): Promise<SignedMediaUrl> {
-  await readPublishedProductAsset(productId, assetId, true);
+  try { await readPublishedProductAsset(productId, assetId, true); }
+  catch { await readOwnerProductAsset(productId, assetId, true); }
   return signVerifiedAsset(assetId, 'document', ['product-documents'], expiresInSeconds);
 }
 
