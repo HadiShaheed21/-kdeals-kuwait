@@ -5,7 +5,6 @@ import { getProductBySlug } from '@/services/products-extended';
 import CmsProductDetail from './CmsProductDetail';
 import { isSupabaseStorefrontEnabled } from '@/lib/storefront-data-source';
 import { readPublicCmsSnapshot } from '@/lib/supabase/cms/repository';
-import { createClient } from '@supabase/supabase-js';
 
 export const instant = false;
 
@@ -46,8 +45,10 @@ export default async function ProductDetailPage({
     ? variant[0]
     : variant;
 
-  // Public RLS hides disabled variants, so an empty public list does not prove
-  // that a product has no variants. Only inspect a publicly visible product.
+  // The public snapshot already contains every sellable (enabled) variant.
+  // Do not make availability depend on a separate service-role lookup: a
+  // missing or temporarily unavailable signing key must not turn an in-stock
+  // product into "Out of stock" on the storefront.
   let variantAvailability: 'local' | 'available' | 'unavailable' = 'local';
   let catalogIdentifier = slug;
   if (isSupabaseStorefrontEnabled()) {
@@ -57,15 +58,12 @@ export default async function ProductDetailPage({
       const product = snapshot.products.find((item) => item.slug === slug || item.id === slug || item.legacy_id === slug);
       // The storefront model uses a legacy ID when one exists. Normalize a
       // database UUID to that same identifier before resolving in the client.
-      if (product) catalogIdentifier = product.legacy_id || product.id;
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-      if (product && url && key && !key.includes('<') && !key.includes('>')) {
-        const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-        const { count, error } = await client.from('product_variants').select('id', { count: 'exact', head: true }).eq('product_id', product.id);
-        if (!error && count !== null && (count === 0 || snapshot.variants.some((item) => item.product_id === product.id && item.enabled && item.stock > 0))) {
-          variantAvailability = 'available';
-        }
+      if (product) {
+        catalogIdentifier = product.legacy_id || product.id;
+        const sellableVariants = snapshot.variants.filter((item) => item.product_id === product.id && item.enabled);
+        variantAvailability = sellableVariants.length === 0 || sellableVariants.some((item) => item.stock > 0)
+          ? 'available'
+          : 'unavailable';
       }
     } catch {
       // Fail closed if the public catalog or variant status cannot be checked.

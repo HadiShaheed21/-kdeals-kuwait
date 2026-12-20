@@ -16,7 +16,6 @@ const deps = {
   '@/context/StorefrontDataContext': { useStorefrontData: () => store },
   '@/lib/storefront-data-source': { isSupabaseStorefrontEnabled: () => remote },
   '@/lib/supabase/cms/repository': { readPublicCmsSnapshot: async () => snapshot },
-  '@supabase/supabase-js': { createClient: () => ({ from: () => ({ select: () => ({ eq: async () => ({ count: 0, error: null }) }) }) }) },
   './ProductDetailClient': { __esModule: true, default: detail },
   './CmsProductDetail': { __esModule: true, default: () => null },
 };
@@ -44,8 +43,6 @@ test('local CMS products resolve by ID and slug without a demo-catalog 404', asy
 
 test('public Supabase products resolve by slug, legacy ID, and database UUID', async () => {
   remote = true;
-  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test';
-  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-only';
   for (const value of [product.id, product.slug, 'database-uuid']) {
     const page = await request(value);
     const result = resolve(page.props);
@@ -53,6 +50,14 @@ test('public Supabase products resolve by slug, legacy ID, and database UUID', a
     assert.equal(result.props.product.id, product.id);
     assert.equal(page.props.variantAvailability, 'available');
   }
+});
+
+test('public variant stock controls availability without a service-role lookup', async () => {
+  remote = true;
+  snapshot = { products: [{ id: 'database-uuid', legacy_id: product.id, slug: product.slug }], variants: [{ product_id: 'database-uuid', enabled: true, stock: 0 }] };
+  const page = await request(product.slug);
+  assert.equal(page.props.variantAvailability, 'unavailable');
+  snapshot = { products: [{ id: 'database-uuid', legacy_id: product.id, slug: product.slug }], variants: [] };
 });
 
 test('missing and inactive products never resolve to a product detail', async () => {

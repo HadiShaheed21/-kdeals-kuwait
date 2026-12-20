@@ -30,7 +30,16 @@ export async function GET(request: Request, { params }: MediaRouteContext) {
       ? await signPublishedProductDocument(productId, assetId)
       : await signPublishedProductImage(productId, assetId);
     return streamPrivateMedia(signed, kind === 'document');
-  } catch {
+  } catch (error) {
+    // The response remains intentionally opaque to callers, but retain the
+    // actionable server-side reason in Vercel Runtime Logs. This never logs a
+    // service-role key, a signed URL, or a private Storage path.
+    console.error('Private product media delivery failed', {
+      productId,
+      assetId,
+      kind: kind ?? 'image',
+      reason: error instanceof Error ? error.message : 'Unknown signing error',
+    });
     // Do not disclose product publication, media, or Storage configuration state.
     return new NextResponse('Not found', { status: 404 });
   }
