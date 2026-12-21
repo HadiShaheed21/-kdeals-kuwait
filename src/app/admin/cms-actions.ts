@@ -206,7 +206,7 @@ export async function uploadRemoteMedia(formData: FormData): Promise<{ assetId: 
   return { assetId };
 }
 
-export async function attachRemoteProductMedia(productLegacyId: string, assetId: string, primary = false, expectedRevision?: number): Promise<number> {
+export async function attachRemoteProductMedia(productLegacyId: string, assetId: string, primary = false, expectedRevision?: number, direction?: 'left' | 'right'): Promise<number> {
   const client = await requireCmsOwner();
   if (!Number.isSafeInteger(expectedRevision)) throw new Error('Refresh the product before attaching an image.');
   // Production gallery updates must use the revision-checked transaction added
@@ -223,8 +223,17 @@ export async function attachRemoteProductMedia(productLegacyId: string, assetId:
     client.from('product_documents').select('media_asset_id,label_en,label_ar').eq('product_id', product.id).order('display_order'),
   ]);
   if (mediaError || documentsError) throw new Error('Could not load the current product gallery. Refresh and try again.');
-  const imageIds = (media ?? []).map((item) => item.media_asset_id).filter((id) => id !== assetId);
-  if (primary) imageIds.unshift(assetId); else imageIds.push(assetId);
+  const imageIds = (media ?? []).map((item) => item.media_asset_id);
+  const existingIndex = imageIds.indexOf(assetId);
+  if (direction) {
+    if (direction !== 'left' && direction !== 'right') throw new Error('Invalid image ordering request.');
+    const nextIndex = existingIndex + (direction === 'left' ? -1 : 1);
+    if (existingIndex < 0 || nextIndex < 0 || nextIndex >= imageIds.length) throw new Error('Could not change the image order. Refresh and try again.');
+    [imageIds[existingIndex], imageIds[nextIndex]] = [imageIds[nextIndex], imageIds[existingIndex]];
+  } else {
+    if (existingIndex >= 0) imageIds.splice(existingIndex, 1);
+    if (primary) imageIds.unshift(assetId); else imageIds.push(assetId);
+  }
   const { data, error } = await client.rpc('sync_owner_product_assets', {
     p_product_legacy_id: productLegacyId,
     p_revision: expectedRevision,
@@ -307,6 +316,7 @@ function productActionError(error: unknown): string {
     'Refresh the product before archiving.',
     'Refresh the product before attaching an image.',
     'Could not attach the product image. The gallery may have changed; refresh and try again.',
+    'Could not change the image order. Refresh and try again.',
   ];
   return error instanceof Error && allowed.includes(error.message) ? error.message : 'The operation could not be completed. Your unsaved edits are preserved; refresh the dashboard and try again.';
 }
@@ -326,8 +336,8 @@ export async function archiveProductResult(id: string, revision?: number): Promi
   catch (error) { return { ok: false, message: productActionError(error) }; }
 }
 
-export async function attachProductMediaResult(id: string, assetId: string, primary: boolean, revision?: number): Promise<ProductActionResult<number>> {
-  try { return { ok: true, value: await attachRemoteProductMedia(id, assetId, primary, revision) }; }
+export async function attachProductMediaResult(id: string, assetId: string, primary: boolean, revision?: number, direction?: 'left' | 'right'): Promise<ProductActionResult<number>> {
+  try { return { ok: true, value: await attachRemoteProductMedia(id, assetId, primary, revision, direction) }; }
   catch (error) { return { ok: false, message: productActionError(error) }; }
 }
 
