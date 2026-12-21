@@ -206,20 +206,9 @@ export async function uploadRemoteMedia(formData: FormData): Promise<{ assetId: 
   return { assetId };
 }
 
-export async function attachRemoteProductMedia(productLegacyId: string, assetId: string, primary = false): Promise<void> {
+export async function attachRemoteProductMedia(productLegacyId: string, assetId: string, primary = false, expectedRevision?: number): Promise<number> {
   const client = await requireCmsOwner();
-  if (cmsTarget() === 'staging') {
-    const { data: product } = await client.from('products').select('id').eq('legacy_id', productLegacyId).maybeSingle();
-    if (!product) throw new Error('Save the product to Supabase before attaching media.');
-    if (primary) {
-      const { error } = await client.from('product_media').update({ is_primary: false }).eq('product_id', product.id);
-      if (error) throw new Error('Could not update the primary product image.');
-    }
-    const { error } = await client.from('product_media').upsert({ product_id: product.id, media_asset_id: assetId, display_order: 0, is_primary: primary, alt_text: '' }, { onConflict: 'product_id,media_asset_id' });
-    if (error) throw new Error('Could not attach media to the product.');
-    revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
-    return;
-  }
+  if (!Number.isSafeInteger(expectedRevision)) throw new Error('Refresh the product before attaching an image.');
   // Production gallery updates must use the revision-checked transaction added
   // by 20261218000000. The legacy one-image RPC does not synchronize gallery
   // order/documents with the product revision and can leave the editor stale.
@@ -238,12 +227,13 @@ export async function attachRemoteProductMedia(productLegacyId: string, assetId:
   if (primary) imageIds.unshift(assetId); else imageIds.push(assetId);
   const { data, error } = await client.rpc('sync_owner_product_assets', {
     p_product_legacy_id: productLegacyId,
-    p_revision: product.cms_revision,
+    p_revision: expectedRevision,
     p_images: imageIds,
     p_documents: (documents ?? []).map((item) => ({ assetId: item.media_asset_id, labelEn: item.label_en, labelAr: item.label_ar })),
   });
-  if (error || !data) throw new Error('Could not attach the product image. The gallery may have changed; refresh and try again.');
+  if (error || !Number.isSafeInteger(data)) throw new Error('Could not attach the product image. The gallery may have changed; refresh and try again.');
   revalidateStorefront(); revalidatePath(`/products/${productLegacyId}`);
+  return data as number;
 }
 
 export async function attachRemoteProductDocument(productLegacyId: string, assetId: string, labelEn: string, labelAr: string): Promise<void> {
@@ -298,6 +288,47 @@ export async function archiveRemoteProduct(productLegacyId: string, revision?: n
   const { data, error } = await client.from('products').update({ status: 'archived' }).eq('legacy_id', productLegacyId).eq('cms_revision', revision).select('id').maybeSingle();
   if (error || !data) throw new Error('Could not archive the product. It may have changed; refresh and try again.');
   revalidateStorefront(); revalidatePath('/products');
+}
+
+type ProductActionResult<T> = { ok: true; value: T } | { ok: false; message: string };
+
+function productActionError(error: unknown): string {
+  const allowed = [
+    'This product changed since it was opened. Refresh and review your changes before saving.',
+    'An active owner session is required to save this product.',
+    'An active owner administrator session is required.',
+    'Compare-at price cannot be lower than the selling price.',
+    'Check variant IDs, prices and stock before saving.',
+    'The product was not saved. Check its category, bilingual names, prices, stock and variants.',
+    'The product was not saved. Its slug, SKU or a variant SKU is already in use.',
+    'Could not change product visibility. The product may have changed; refresh and try again.',
+    'Could not archive the product. It may have changed; refresh and try again.',
+    'Refresh the product before changing visibility.',
+    'Refresh the product before archiving.',
+    'Refresh the product before attaching an image.',
+    'Could not attach the product image. The gallery may have changed; refresh and try again.',
+  ];
+  return error instanceof Error && allowed.includes(error.message) ? error.message : 'The operation could not be completed. Your unsaved edits are preserved; refresh the dashboard and try again.';
+}
+
+export async function saveProductResult(product: AdminProduct): Promise<ProductActionResult<null>> {
+  try { await saveRemoteProduct(product); return { ok: true, value: null }; }
+  catch (error) { return { ok: false, message: productActionError(error) }; }
+}
+
+export async function setProductVisibilityResult(id: string, visible: boolean, revision?: number): Promise<ProductActionResult<null>> {
+  try { await setRemoteProductVisibility(id, visible, revision); return { ok: true, value: null }; }
+  catch (error) { return { ok: false, message: productActionError(error) }; }
+}
+
+export async function archiveProductResult(id: string, revision?: number): Promise<ProductActionResult<null>> {
+  try { await archiveRemoteProduct(id, revision); return { ok: true, value: null }; }
+  catch (error) { return { ok: false, message: productActionError(error) }; }
+}
+
+export async function attachProductMediaResult(id: string, assetId: string, primary: boolean, revision?: number): Promise<ProductActionResult<number>> {
+  try { return { ok: true, value: await attachRemoteProductMedia(id, assetId, primary, revision) }; }
+  catch (error) { return { ok: false, message: productActionError(error) }; }
 }
 
 export async function deleteRemoteCategory(categoryLegacyId: string, replacementLegacyId: string): Promise<void> {

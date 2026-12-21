@@ -24,7 +24,8 @@ export function StorefrontDataProvider({ children, initialStore, source = 'local
     };
   }, [source]);
 
-  return <StorefrontDataContext.Provider value={store}>{children}</StorefrontDataContext.Provider>;
+  const currentStore = source === 'supabase' ? (initialStore ?? store) : store;
+  return <StorefrontDataContext.Provider value={currentStore}>{children}</StorefrontDataContext.Provider>;
 }
 
 export function useStorefrontData(): AdminStoreData {

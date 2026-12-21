@@ -77,6 +77,15 @@ test('product saving calls the renamed transaction RPC and reports revision conf
   rpcError = null;
 });
 
+test('product action returns a safe conflict message instead of a production error digest', async () => {
+  authorized = true; role = 'owner';
+  rpcError = { code: 'P0001', message: 'Product has changed; reload before saving' };
+  const result = await actions.saveProductResult({ id: 'product', price: 10, originalPrice: 10, variants: [], remoteRevision: 4 });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /changed since it was opened/);
+  rpcError = null;
+});
+
 test('production writes require an explicit release gate and an active owner', async () => {
   process.env.KDEALS_ADMIN_REMOTE_WRITES = 'production';
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://ncjtivoghlbbqlkfxrzs.supabase.co';
